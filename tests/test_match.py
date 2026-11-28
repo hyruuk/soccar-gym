@@ -2,7 +2,7 @@
 
 import pytest
 
-from rocketsim_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, RESPAWN_TICKS, ArenaChanges,
+from soccar_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, RESPAWN_TICKS, ArenaChanges,
                                  Car, Match, Phase, Team, TickEvents, match_cars)
 
 BLUE1, BLUE2, ORANGE1 = Car(Team.BLUE, 1), Car(Team.BLUE, 2), Car(Team.ORANGE, 1)

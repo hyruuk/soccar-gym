@@ -2,4 +2,4 @@
 
 import gymnasium
 
-gymnasium.register(id="RocketSimSoccar-v0", entry_point="rocketsim_gym.env:SoccarEnv")
+gymnasium.register(id="Soccar-v0", entry_point="soccar_gym.env:SoccarEnv")

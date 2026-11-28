@@ -102,7 +102,7 @@ class SoccarArena:
 
     :param team_size: cars a team, at most one per kickoff spot.
     :raises ValueError: ``team_size`` is not a whole number from 1 to the kickoff spots.
-    :ivar cars: its cars, blue's then orange's (:func:`~rocketsim_gym.match.match_cars`).
+    :ivar cars: its cars, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     """
 
     def __init__(self, team_size: int = 1) -> None:

@@ -4,9 +4,9 @@ others, and the same generator state and controls play the same match."""
 import numpy as np
 import pytest
 
-from rocketsim_gym.controls import NO_CONTROLS, Controls
-from rocketsim_gym.match import COUNTDOWN_TICKS, TICKS_PER_SECOND, Car, Team
-from rocketsim_gym.simulation import MatchSimulation
+from soccar_gym.controls import NO_CONTROLS, Controls
+from soccar_gym.match import COUNTDOWN_TICKS, TICKS_PER_SECOND, Car, Team
+from soccar_gym.simulation import MatchSimulation
 
 BLUE1, BLUE2, ORANGE1, ORANGE2 = (Car(Team.BLUE, 1), Car(Team.BLUE, 2), Car(Team.ORANGE, 1),
                                   Car(Team.ORANGE, 2))

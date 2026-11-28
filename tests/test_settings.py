@@ -3,9 +3,9 @@
 import pygame
 import pytest
 
-from rocketsim_gym.camera import CameraSettings
-from rocketsim_gym.controls import Button, InputMode
-from rocketsim_gym.settings import (AUTO_MAX_HEIGHT, Bindings, PlaySettings, SettingsError,
+from soccar_gym.camera import CameraSettings
+from soccar_gym.controls import Button, InputMode
+from soccar_gym.settings import (AUTO_MAX_HEIGHT, Bindings, PlaySettings, SettingsError,
                                     binding_label, load_settings, save_settings, seat_names,
                                     settings_text)
 
@@ -65,7 +65,7 @@ def test_a_wrong_file_says_where_and_what(tmp_path, text, said):
 
 def test_the_file_written_explains_itself():
     text = settings_text(PlaySettings())
-    assert text.startswith("# rocketsim-play's settings")
+    assert text.startswith("# soccar-play's settings")
     assert 'resolution = "auto"' in text and 'jump = ["mouse:right", "pad:a"]' in text
 
 

@@ -6,7 +6,7 @@ up the walls and from the walls into the ceiling, the corner and back walls with
 mouths, the ceiling, and the two goals. The curve radii and the rounding where two walls meet
 are estimates. Lengths here are Unreal units (UU); a collision-mesh file holds Bullet units.
 
-``python -m rocketsim_gym.arena_geometry FOLDER`` writes the homemade arena into ``FOLDER``:
+``python -m soccar_gym.arena_geometry FOLDER`` writes the homemade arena into ``FOLDER``:
 its mesh file under ``soccar/``, and a manifest of the file's SHA-256.
 """
 
@@ -490,5 +490,5 @@ def write_homemade_arena(folder: Path,
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: python -m rocketsim_gym.arena_geometry FOLDER")
+        sys.exit("usage: python -m soccar_gym.arena_geometry FOLDER")
     print(write_homemade_arena(Path(sys.argv[1])))

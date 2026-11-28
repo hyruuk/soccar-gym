@@ -10,13 +10,13 @@ from types import MappingProxyType
 import numpy as np
 import pytest
 
-from rocketsim_gym.camera import CameraSettings
-from rocketsim_gym.controls import ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Button, Controls
-from rocketsim_gym.env import PLAYER, SoccarEnv
-from rocketsim_gym.match import TICKS_PER_SECOND, Phase, Team
-from rocketsim_gym.simulation import pad_spots
-from rocketsim_gym.snapshot import FORMAT_VERSION, Snapshot
-from rocketsim_gym.view import SoccarView
+from soccar_gym.camera import CameraSettings
+from soccar_gym.controls import ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Button, Controls
+from soccar_gym.env import PLAYER, SoccarEnv
+from soccar_gym.match import TICKS_PER_SECOND, Phase, Team
+from soccar_gym.simulation import pad_spots
+from soccar_gym.snapshot import FORMAT_VERSION, Snapshot
+from soccar_gym.view import SoccarView
 
 WIDTH, HEIGHT = 160, 90
 #: The most a server frame may take, to travel in one datagram with room for the room's state.
@@ -136,5 +136,5 @@ def test_a_view_drawing_unpacked_snapshots_shows_the_env_s_frames():
 
 def test_snapshots_and_views_need_no_rocketsim():
     code = ("import sys; sys.modules['RocketSim'] = None; "
-            "import rocketsim_gym.snapshot, rocketsim_gym.view")
+            "import soccar_gym.snapshot, soccar_gym.view")
     subprocess.run([sys.executable, "-c", code], check=True)

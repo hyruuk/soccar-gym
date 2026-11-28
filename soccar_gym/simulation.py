@@ -1,9 +1,9 @@
 """One soccar match on RocketSim, played a step at a time: the cars its clients drive obey the
-controls they give, and bots (:mod:`rocketsim_gym.bot`) drive every other car.
+controls they give, and bots (:mod:`soccar_gym.bot`) drive every other car.
 
 A client is whoever gives a car its controls each step: the agent of
-:class:`~rocketsim_gym.env.SoccarEnv`, or a player over the network. The match follows
-:mod:`rocketsim_gym.match`'s rules; its kickoff and respawn spots are drawn from the random
+:class:`~soccar_gym.env.SoccarEnv`, or a player over the network. The match follows
+:mod:`soccar_gym.match`'s rules; its kickoff and respawn spots are drawn from the random
 generator it is given, so the same generator state and the same controls play the same match.
 """
 
@@ -43,7 +43,7 @@ class MatchSimulation:
     :param client_cars: the cars clients drive; bots drive the others.
     :param rng: where the kickoff and respawn spots are drawn from.
     :raises ValueError: a client car is not one of the match's.
-    :ivar cars: every car, blue's then orange's (:func:`~rocketsim_gym.match.match_cars`).
+    :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     """
 
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,

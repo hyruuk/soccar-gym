@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rocketsim-gym"
-version = "0.3.0"
+name = "soccar-gym"
+version = "0.4.0"
 description = "Rocket League-style soccar as a Gymnasium env, on RocketSim physics and a homemade arena."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,22 +17,22 @@ dependencies = [
     # RocketSim ships wheels only, for these platforms; on a Mac it needs macOS 14 or later.
     "rocketsim==2.2.1; (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
     "moderngl",
-    # The play window (rocketsim-play).
+    # The play window (soccar-play).
     "pygame-ce",
 ]
 
 [project.scripts]
-rocketsim-play = "rocketsim_gym.play:main"
-rocketsim-server = "rocketsim_gym.lan.server:main"
+soccar-play = "soccar_gym.play:main"
+soccar-server = "soccar_gym.lan.server:main"
 
 [project.urls]
-Repository = "https://github.com/hyruuk/rocketsim-gym"
+Repository = "https://github.com/hyruuk/soccar-gym"
 
 [tool.setuptools]
-packages = ["rocketsim_gym", "rocketsim_gym.lan"]
+packages = ["soccar_gym", "soccar_gym.lan"]
 
 [tool.setuptools.package-data]
-rocketsim_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
+soccar_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
                  "fonts/*.ttf", "fonts/OFL.txt"]
 
 [dependency-groups]

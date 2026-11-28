@@ -6,13 +6,13 @@ import struct
 
 import pytest
 
-from rocketsim_gym.controls import Controls
-from rocketsim_gym.lan.protocol import (CONTROLS_REPEATED, MESSAGE_LIMIT, Announcement,
+from soccar_gym.controls import Controls
+from soccar_gym.lan.protocol import (CONTROLS_REPEATED, MESSAGE_LIMIT, Announcement,
                                         ControlsEntry, ControlsMessage, JoinRequest,
                                         MessageReader, ProtocolError, Refusal, RoomStatus,
                                         ServerFrame, Setup, Welcome, encode_message, find_query,
                                         is_find_query)
-from rocketsim_gym.match import Car, Team
+from soccar_gym.match import Car, Team
 
 TOKEN = bytes(range(16))
 SETUP = Setup(1, ("blue1", "orange1"), 60)

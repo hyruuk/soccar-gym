@@ -5,10 +5,10 @@ from collections import defaultdict
 import pygame
 import pytest
 
-from rocketsim_gym.controls import BUTTON_COUNT, AnalogInput, Button, InputMode
-from rocketsim_gym.play import (PlayStats, _window_size, apply_flags, caption, lan_arguments,
+from soccar_gym.controls import BUTTON_COUNT, AnalogInput, Button, InputMode
+from soccar_gym.play import (PlayStats, _window_size, apply_flags, caption, lan_arguments,
                                 main, pad_inputs, parser, pressed_buttons, stats_image)
-from rocketsim_gym.settings import Bindings, PlaySettings
+from soccar_gym.settings import Bindings, PlaySettings
 
 NO_MOUSE = (False, False, False)
 
@@ -61,7 +61,7 @@ def test_a_controllers_triggers_and_stick_hold_buttons_past_their_thresholds():
 
 
 def test_the_title_says_what_the_keys_do():
-    assert caption({"phase": "play"}) == "rocketsim-gym: Esc quits"
+    assert caption({"phase": "play"}) == "soccar-gym: Esc quits"
     assert "Enter plays another match" in caption({"phase": "ended"})
 
 
@@ -120,7 +120,7 @@ def test_the_first_to_join_sets_the_match_and_takes_its_first_seat_by_default():
 def test_the_title_of_a_lan_match_says_the_room_and_the_input_delay():
     sample = {"phase": "play", "client": "live", "room": "playing", "server_frame": 3,
               "input_delay": 2}
-    assert caption(sample) == "rocketsim-gym LAN (playing, input delay 2 frames): Esc quits"
+    assert caption(sample) == "soccar-gym LAN (playing, input delay 2 frames): Esc quits"
     assert "Enter plays another match" in caption({**sample, "room": "stopped"})
 
 

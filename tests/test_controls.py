@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 import RocketSim as rs
 
-from rocketsim_gym.controls import (ANALOG_INPUT_COUNT, BUTTON_COUNT, AnalogInput, Button,
+from soccar_gym.controls import (ANALOG_INPUT_COUNT, BUTTON_COUNT, AnalogInput, Button,
                                     ControllerSettings, Controls, analog_from_buttons,
                                     buttons_from_action, controls_from_buttons, controls_from_pad,
                                     pad_from_analog)
-from rocketsim_gym.engine import SoccarArena
-from rocketsim_gym.match import Car, Team
+from soccar_gym.engine import SoccarArena
+from soccar_gym.match import Car, Team
 
 
 def pressed(*buttons):

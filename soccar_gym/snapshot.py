@@ -94,7 +94,7 @@ class Snapshot:
 
     :ivar step: the steps played since the match began.
     :ivar goal: the team that scored during the step.
-    :ivar cars: every car, blue's then orange's (:func:`~rocketsim_gym.match.match_cars`).
+    :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     :ivar pads_active: each boost pad, in RocketSim's order: whether it can be picked up.
     """
 

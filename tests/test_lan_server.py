@@ -9,14 +9,14 @@ import time
 
 import pytest
 
-from rocketsim_gym.controls import Controls
-from rocketsim_gym.lan.connection import (JoinRefused, MatchConnection, find_servers,
+from soccar_gym.controls import Controls
+from soccar_gym.lan.connection import (JoinRefused, MatchConnection, find_servers,
                                           server_address)
-from rocketsim_gym.lan.protocol import (DEFAULT_PORT, ControlsEntry, JoinRequest,
+from soccar_gym.lan.protocol import (DEFAULT_PORT, ControlsEntry, JoinRequest,
                                         MessageReader, RoomStatus, Setup, encode_message)
-from rocketsim_gym.lan.server import MatchServer
-from rocketsim_gym.match import Car, Team
-from rocketsim_gym.simulation import load_homemade_arena
+from soccar_gym.lan.server import MatchServer
+from soccar_gym.match import Car, Team
+from soccar_gym.simulation import load_homemade_arena
 
 SETUP = Setup(1, ("blue1", "orange1"), 20)
 ORANGE1 = Car(Team.ORANGE, 1)
@@ -34,7 +34,7 @@ def server(tmp_path):
 
 
 def _request(seat, version=None):
-    return JoinRequest(version or importlib.metadata.version("rocketsim-gym"),
+    return JoinRequest(version or importlib.metadata.version("soccar-gym"),
                        load_homemade_arena(), SETUP, seat, f"test-{seat}")
 
 

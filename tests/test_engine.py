@@ -6,10 +6,10 @@ import math
 import pytest
 import RocketSim as rs
 
-from rocketsim_gym.controls import Controls
-from rocketsim_gym.engine import (BALL_PARKING_POSITION, KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT,
+from soccar_gym.controls import Controls
+from soccar_gym.engine import (BALL_PARKING_POSITION, KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT,
                                   SoccarArena)
-from rocketsim_gym.match import Car, Team
+from soccar_gym.match import Car, Team
 
 BLUE, ORANGE = Car(Team.BLUE, 1), Car(Team.ORANGE, 1)
 FULL_SPEED = Controls(throttle=1, boost=True)

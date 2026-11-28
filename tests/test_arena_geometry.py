@@ -8,7 +8,7 @@ import struct
 import numpy as np
 import pytest
 
-from rocketsim_gym.arena_geometry import (HOMEMADE_ARENA_FILE_NAME, HOMEMADE_ARENA_FOLDER,
+from soccar_gym.arena_geometry import (HOMEMADE_ARENA_FILE_NAME, HOMEMADE_ARENA_FOLDER,
                                           MANIFEST_FILE_NAME, SOCCAR_FOLDER_NAME,
                                           SoccarArenaDimensions, TriangleMesh,
                                           build_homemade_soccar_arena, collision_mesh_manifest,

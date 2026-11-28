@@ -28,4 +28,4 @@ jobs:
       - run: uv run ruff check .
       - run: uv run pytest
       - name: The play command installs and starts, as the README's get-started gives it
-        run: uvx --from . rocketsim-play --help
+        run: uvx --from . soccar-play --help

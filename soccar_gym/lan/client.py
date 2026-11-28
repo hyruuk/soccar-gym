@@ -156,7 +156,7 @@ class LanClient:
                  collision_meshes: Mapping[str, str],
                  clock: Callable[[], float] = time.perf_counter) -> None:
         self._server = server
-        self._request = JoinRequest(importlib.metadata.version("rocketsim-gym"),
+        self._request = JoinRequest(importlib.metadata.version("soccar-gym"),
                                     dict(collision_meshes), setup, seat, socket.gethostname())
         self._clock = clock
         self._connection: MatchConnection | None = None

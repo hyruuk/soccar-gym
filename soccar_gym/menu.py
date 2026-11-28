@@ -183,7 +183,7 @@ class ServerFinder:
     def _start(self) -> None:
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, daemon=True,
-                                            name="rocketsim-gym-server-finder")
+                                            name="soccar-gym-server-finder")
             self._thread.start()
 
     def _run(self) -> None:
@@ -210,7 +210,7 @@ class ServerFinder:
             host, port, _ = server_address(address)
             found = [room for room in self._find(hosts=(host,)) if room.port == port]
             answer: Announcement | str = (found[0] if found else
-                                          f"no answer from {host}:{port}: is rocketsim-server "
+                                          f"no answer from {host}:{port}: is soccar-server "
                                           f"running there, with its ports open?")
         except (ConnectionError, ValueError) as error:
             answer = str(error)
@@ -407,7 +407,7 @@ class Menu:
 
 def start_menu(menu: Menu) -> Screen:
     """The menu's first screen."""
-    return Screen("ROCKETSIM-GYM", lambda: [
+    return Screen("SOCCAR-GYM", lambda: [
         Row("Play against bots", accept=lambda: menu.push(solo_screen(menu))),
         Row("Host a LAN match", accept=lambda: menu.push(host_screen(menu))),
         Row("Join a LAN match", accept=lambda: menu.push(join_screen(menu))),
@@ -497,7 +497,7 @@ def join_screen(menu: Menu) -> Screen:
 
     return Screen("JOIN A LAN MATCH", rows, on_close=lambda: menu._finder.scan(False),
                   subtitle=lambda: "Servers that answer on this network; or type the one "
-                                   "rocketsim-server printed (HOST:PORT)")
+                                   "soccar-server printed (HOST:PORT)")
 
 
 def _describe_room(room: Announcement) -> str:

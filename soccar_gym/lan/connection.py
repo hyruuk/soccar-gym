@@ -82,7 +82,7 @@ def server_address(server: str, timeout: float = FIND_SECONDS) -> tuple[str, int
     if server == "auto":
         found = find_servers(timeout)
         if not found:
-            raise ConnectionError("no rocketsim-server answered on this network: start one, or "
+            raise ConnectionError("no soccar-server answered on this network: start one, or "
                                   "join by its address (HOST:PORT), which it prints")
         if len(found) > 1:
             listed = ", ".join(f"{one.host} at {one.join_address}" for one in found)
@@ -209,7 +209,7 @@ class MatchConnection:
 def _problem(what: str, error: OSError) -> str:
     """Why ``what`` cannot be reached, and what to do."""
     if isinstance(error, ConnectionRefusedError):
-        return (f"nothing answers at {what.removeprefix('the server at ')}: is rocketsim-server "
+        return (f"nothing answers at {what.removeprefix('the server at ')}: is soccar-server "
                 f"running there, with its port open in that computer's firewall?")
     if isinstance(error, (TimeoutError, socket.timeout)):
         return (f"no answer from {what} within {JOIN_SECONDS:g} s: check the address, and that "

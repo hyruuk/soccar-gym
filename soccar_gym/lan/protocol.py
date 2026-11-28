@@ -53,7 +53,7 @@ _CONTROLS_ENTRY = struct.Struct("<II5dB")
 #: the room waits for and the ones bots drive (a bit each, in match order), the match's id and
 #: seed, and each car's input delay in frames (-1: none yet).
 _FRAME_HEADER = struct.Struct("<cIBHBBBII6b")
-_FIND = {"find": "rocketsim-gym"}
+_FIND = {"find": "soccar-gym"}
 
 
 class RoomStatus(Enum):
@@ -154,14 +154,14 @@ class Setup:
 class JoinRequest:
     """A client asking for a seat.
 
-    :ivar rocketsim_gym_version: the client's package version, which must be the server's.
+    :ivar soccar_gym_version: the client's package version, which must be the server's.
     :ivar collision_meshes: the arena the client draws: each mesh file and its SHA-256.
     :ivar setup: the match the client wants, or None to take the room's.
     :ivar seat: the seat it wants, or None for any free one.
     :ivar host: the client's computer, as the server's console names it.
     """
 
-    rocketsim_gym_version: str
+    soccar_gym_version: str
     collision_meshes: Mapping[str, str]
     setup: Setup | None
     seat: str | None
@@ -170,7 +170,7 @@ class JoinRequest:
 
     def record(self) -> dict[str, Any]:
         return {"type": "join", "protocol": self.protocol,
-                "rocketsim_gym_version": self.rocketsim_gym_version,
+                "soccar_gym_version": self.soccar_gym_version,
                 "collision_meshes": dict(self.collision_meshes),
                 "setup": None if self.setup is None else self.setup.record(),
                 "seat": self.seat, "host": self.host}
@@ -180,11 +180,11 @@ class JoinRequest:
         protocol = _object(record, "a join request", ("type", "protocol"))["protocol"]
         if protocol != PROTOCOL_VERSION:
             raise ProtocolError(f"a client of protocol {protocol!r}; this server speaks "
-                                f"{PROTOCOL_VERSION}: install the same rocketsim-gym on both")
+                                f"{PROTOCOL_VERSION}: install the same soccar-gym on both")
         fields = _object(record, "a join request",
-                         ("type", "protocol", "rocketsim_gym_version", "collision_meshes",
+                         ("type", "protocol", "soccar_gym_version", "collision_meshes",
                           "setup", "seat", "host"))
-        for name in ("rocketsim_gym_version", "host"):
+        for name in ("soccar_gym_version", "host"):
             if not isinstance(fields[name], str):
                 raise ProtocolError(f"{name} {fields[name]!r}: text")
         meshes = fields["collision_meshes"]
@@ -194,7 +194,7 @@ class JoinRequest:
         if fields["seat"] is not None and not isinstance(fields["seat"], str):
             raise ProtocolError(f"seat {fields['seat']!r}: a car's name, or null")
         setup = None if fields["setup"] is None else Setup.from_record(fields["setup"])
-        return cls(fields["rocketsim_gym_version"], meshes, setup, fields["seat"],
+        return cls(fields["soccar_gym_version"], meshes, setup, fields["seat"],
                    fields["host"], fields["protocol"])
 
 
@@ -299,7 +299,7 @@ class ServerFrame:
     :ivar bots: the seats bots drive for the rest of the match.
     :ivar match_id, seed: the match's, as its log has them.
     :ivar input_delays: each car's latest controls' delay, in frames, or None.
-    :ivar snapshot: the match's snapshot (:meth:`~rocketsim_gym.snapshot.Snapshot.pack`).
+    :ivar snapshot: the match's snapshot (:meth:`~soccar_gym.snapshot.Snapshot.pack`).
     """
 
     number: int

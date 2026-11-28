@@ -16,8 +16,8 @@ This is a brief for a person, or an agent such as Claude Code, on a Windows PC w
 - Install Python 3.12 (python.org or `winget install Python.Python.3.12`) and Git (`winget install Git.Git`).
 - Clone this repository and install it, which brings the checker and `rocketsim` 2.2.1 (a Windows wheel exists):
   ```powershell
-  git clone https://github.com/hyruuk/rocketsim-gym.git
-  cd rocketsim-gym
+  git clone https://github.com/hyruuk/soccar-gym.git
+  cd soccar-gym
   py -3.12 -m venv .venv
   .venv\Scripts\python -m pip install -e .
   ```
@@ -33,7 +33,7 @@ Use [VirxEC/rl_arena_collision_dumper](https://github.com/VirxEC/rl_arena_collis
 ## 3. Check
 
 ```powershell
-.venv\Scripts\python -m rocketsim_gym.check_collision_meshes C:\path\to\collision_meshes
+.venv\Scripts\python -m soccar_gym.check_collision_meshes C:\path\to\collision_meshes
 ```
 
 It prints a report and writes two files into the folder: `manifest.json` (each mesh file's SHA-256) and `check_report.json`. What a good dump looks like:

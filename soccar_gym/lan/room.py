@@ -158,7 +158,7 @@ class Seat:
 class Room:
     """A match server's room, by the rules above.
 
-    :param rocketsim_gym_version: the server's package version, which clients must have.
+    :param soccar_gym_version: the server's package version, which clients must have.
     :param collision_meshes: the server's arena (each mesh file and its SHA-256), which clients
         must draw.
     :param server_host: the server's computer, as clients name it.
@@ -169,11 +169,11 @@ class Room:
     :param clock: the server's clock, for the logs' flushes.
     """
 
-    def __init__(self, rocketsim_gym_version: str, collision_meshes: Mapping[str, str],
+    def __init__(self, soccar_gym_version: str, collision_meshes: Mapping[str, str],
                  server_host: str, udp_port: int, log_folder: Path,
                  seed: int | None, report: Callable[[str], None],
                  clock: Callable[[], float]) -> None:
-        self._version = rocketsim_gym_version
+        self._version = soccar_gym_version
         self._collision_meshes = dict(collision_meshes)
         self._server_host = server_host
         self._udp_port = udp_port
@@ -202,8 +202,8 @@ class Room:
 
     def join(self, request: JoinRequest, now: float) -> Welcome | Refusal:
         """A client's request for a seat: a welcome to it, or a refusal."""
-        if request.rocketsim_gym_version != self._version:
-            return Refusal(f"rocketsim-gym {request.rocketsim_gym_version} on {request.host}, "
+        if request.soccar_gym_version != self._version:
+            return Refusal(f"soccar-gym {request.soccar_gym_version} on {request.host}, "
                            f"{self._version} on the server: install the same version on both")
         if dict(request.collision_meshes) != self._collision_meshes:
             return Refusal(f"{request.host} draws another arena than the server plays: install "

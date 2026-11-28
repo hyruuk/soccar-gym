@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import RocketSim as rs
 
-from rocketsim_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
-from rocketsim_gym.engine import check_collision_meshes_folder, load_rocketsim, new_soccar_arena
+from soccar_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
+from soccar_gym.engine import check_collision_meshes_folder, load_rocketsim, new_soccar_arena
 
 
 def _car(arena, position, yaw=0.0, boost=100.0):

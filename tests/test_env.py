@@ -11,11 +11,11 @@ import pytest
 import RocketSim as rs
 from gymnasium.utils.env_checker import check_env
 
-import rocketsim_gym  # noqa: F401  (registers RocketSimSoccar-v0)
-from rocketsim_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
-from rocketsim_gym.controls import ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Button, analog_from_buttons
-from rocketsim_gym.env import TEAM_SIZES, SoccarEnv, observation_size, sample_fields
-from rocketsim_gym.match import COUNTDOWN_TICKS
+import soccar_gym  # noqa: F401  (registers Soccar-v0)
+from soccar_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
+from soccar_gym.controls import ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Button, analog_from_buttons
+from soccar_gym.env import TEAM_SIZES, SoccarEnv, observation_size, sample_fields
+from soccar_gym.match import COUNTDOWN_TICKS
 
 IDLE = np.zeros(BUTTON_COUNT, np.int8)
 
@@ -40,7 +40,7 @@ def test_a_team_match_passes_gymnasiums_env_checker(team_size):
 
 @pytest.mark.parametrize("team_size, size", [(1, 87), (2, 127), (3, 167)])
 def test_gymnasium_makes_it_by_its_id_in_each_team_size(team_size, size):
-    env = gymnasium.make("RocketSimSoccar-v0", match_seconds=5, team_size=team_size)
+    env = gymnasium.make("Soccar-v0", match_seconds=5, team_size=team_size)
     observation, _ = env.reset(seed=0)
     assert observation.shape == (size,) == (observation_size(team_size),)
     assert observation.dtype == np.float32
@@ -178,7 +178,7 @@ _MATCH_DIGEST = textwrap.dedent("""
     import hashlib
     import sys
     import numpy as np
-    from rocketsim_gym.env import SoccarEnv
+    from soccar_gym.env import SoccarEnv
 
     env = SoccarEnv(match_seconds=30, team_size=int(sys.argv[1]))
     actions = np.random.default_rng(7)

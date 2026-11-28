@@ -11,14 +11,14 @@ import threading
 import numpy as np
 import pytest
 
-from rocketsim_gym.arena_geometry import (HOMEMADE_ARENA_FOLDER, collision_mesh_files,
+from soccar_gym.arena_geometry import (HOMEMADE_ARENA_FOLDER, collision_mesh_files,
                                           read_collision_mesh_file)
-from rocketsim_gym.camera import Camera
-from rocketsim_gym.controls import BUTTON_COUNT
-from rocketsim_gym.engine import SoccarArena
-from rocketsim_gym.env import SoccarEnv
-from rocketsim_gym.match import Team
-from rocketsim_gym.renderer import CarPose, Renderer, Scene
+from soccar_gym.camera import Camera
+from soccar_gym.controls import BUTTON_COUNT
+from soccar_gym.engine import SoccarArena
+from soccar_gym.env import SoccarEnv
+from soccar_gym.match import Team
+from soccar_gym.renderer import CarPose, Renderer, Scene
 
 WIDTH, HEIGHT = 320, 180
 NO_PADS = (False,) * 34  # soccar's boost pads, none up
@@ -104,7 +104,7 @@ def test_the_renderer_names_the_opengl_renderer(renderer):
 
 
 def test_opengl_runs_off_the_callers_thread(renderer, monkeypatch):
-    # A window drawn with OpenGL on the caller's thread (rocketsim-play's, through SDL) stops
+    # A window drawn with OpenGL on the caller's thread (soccar-play's, through SDL) stops
     # showing frames on Linux when another context is made current there.
     threads = []
     draw = renderer._draw
@@ -144,7 +144,7 @@ def test_drawing_changes_nothing_in_the_match():
 _FRAMES_DIGEST = textwrap.dedent("""
     import hashlib
     import numpy as np
-    from rocketsim_gym.env import SoccarEnv
+    from soccar_gym.env import SoccarEnv
 
     env = SoccarEnv(render_mode="rgb_array", render_width=320, render_height=180)
     actions, digest = np.random.default_rng(9), hashlib.sha256()

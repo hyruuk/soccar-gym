@@ -116,14 +116,14 @@ class SettingsError(ValueError):
 
 def settings_path() -> Path:
     """Where this computer keeps the player's settings: the platform's place for an app's
-    settings, in a ``rocketsim-gym`` folder."""
+    settings, in a ``soccar-gym`` folder."""
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "rocketsim-gym" / "settings.toml"
+    return base / "soccar-gym" / "settings.toml"
 
 
 def binding_kind(binding: str) -> str:
@@ -438,7 +438,7 @@ def settings_text(settings: PlaySettings) -> str:
         "bindings": {button.name.lower(): settings.bindings[button] for button in Button},
         "match": {"team_size": settings.team_size, "seconds": float(settings.seconds)},
     }
-    lines = ["# rocketsim-play's settings, written by its menu. Edit them here or there; a",
+    lines = ["# soccar-play's settings, written by its menu. Edit them here or there; a",
              "# setting left out keeps its default. Flags on the command line override them",
              "# for one run. Bindings: key:NAME, mouse:left/middle/right, pad:BUTTON."]
     for name, values in sections.items():

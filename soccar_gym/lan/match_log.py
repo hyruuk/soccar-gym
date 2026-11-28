@@ -68,7 +68,7 @@ class MatchLog:
         self.write({"type": "match", "format": LOG_FORMAT, "match_id": f"{match_id:08x}",
                     "seed": seed, "setup": setup.record(), "seats": dict(seats),
                     "ticks_per_step": TICKS_PER_STEP,
-                    "rocketsim_gym_version": importlib.metadata.version("rocketsim-gym"),
+                    "soccar_gym_version": importlib.metadata.version("soccar-gym"),
                     "rocketsim_version": importlib.metadata.version("rocketsim"),
                     "collision_meshes": dict(collision_meshes),
                     "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")})

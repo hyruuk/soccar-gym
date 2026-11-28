@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 import RocketSim as rs
 
-from rocketsim_gym.bot import (BACKING_OFF_SECONDS, GOAL_LINE_Y, ON_THE_SPOT, PAST_THE_BALL,
+from soccar_gym.bot import (BACKING_OFF_SECONDS, GOAL_LINE_Y, ON_THE_SPOT, PAST_THE_BALL,
                                RIGHTING_SECONDS, STUCK_SECONDS, WAITING_GAP, WAITING_MAXIMUM_Y,
                                CarReading, StuckWatch, ball_chaser, drive_to, team_controls,
                                turn_order, waiting_spot)
-from rocketsim_gym.controls import Controls
-from rocketsim_gym.engine import KICKOFF_SPOT_COUNT, SoccarArena
-from rocketsim_gym.match import Car, Team
+from soccar_gym.controls import Controls
+from soccar_gym.engine import KICKOFF_SPOT_COUNT, SoccarArena
+from soccar_gym.match import Car, Team
 
 STEP_SECONDS = 1 / 60
 BLUE, ORANGE = Car(Team.BLUE, 1), Car(Team.ORANGE, 1)

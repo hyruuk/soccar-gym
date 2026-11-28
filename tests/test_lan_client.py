@@ -12,14 +12,14 @@ import time
 import numpy as np
 import pytest
 
-from rocketsim_gym.boost_pads import BOOST_PADS
-from rocketsim_gym.controls import BUTTON_COUNT
-from rocketsim_gym.env import LAN_SAMPLE_FIELDS, SoccarEnv
-from rocketsim_gym.lan.client import (BURST, FIRST_TARGET, REPEATS_TO_RAISE, SKIP_AFTER_STEPS,
+from soccar_gym.boost_pads import BOOST_PADS
+from soccar_gym.controls import BUTTON_COUNT
+from soccar_gym.env import LAN_SAMPLE_FIELDS, SoccarEnv
+from soccar_gym.lan.client import (BURST, FIRST_TARGET, REPEATS_TO_RAISE, SKIP_AFTER_STEPS,
                                       FrameBuffer)
-from rocketsim_gym.lan.protocol import RoomStatus, ServerFrame
-from rocketsim_gym.lan.server import MatchServer
-from rocketsim_gym.simulation import pad_spots
+from soccar_gym.lan.protocol import RoomStatus, ServerFrame
+from soccar_gym.lan.server import MatchServer
+from soccar_gym.simulation import pad_spots
 
 WIDTH, HEIGHT = 160, 90
 SEATS = ["blue1", "orange1"]
@@ -128,7 +128,7 @@ def _lan_env(port, seat, render=True):
 
 _REDRAW = """
 import hashlib, pickle, sys
-from rocketsim_gym.env import SoccarEnv
+from soccar_gym.env import SoccarEnv
 with open(sys.argv[1], "rb") as file:
     played = pickle.load(file)
 env = SoccarEnv(server="127.0.0.1:9", seat="blue1", seats=["blue1", "orange1"], match_seconds=20)
@@ -199,7 +199,7 @@ def test_two_players_see_one_match_and_each_redraws_from_its_records(server, tmp
 _WITHOUT_ROCKETSIM = """
 import pickle, sys
 sys.modules["RocketSim"] = None
-from rocketsim_gym.env import LAN_SAMPLE_FIELDS, SoccarEnv
+from soccar_gym.env import LAN_SAMPLE_FIELDS, SoccarEnv
 with open(sys.argv[1], "rb") as file:
     records = pickle.load(file)
 env = SoccarEnv(server="127.0.0.1:9", seat="orange1", seats=["blue1", "orange1"])

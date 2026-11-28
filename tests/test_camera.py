@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from rocketsim_gym.camera import (TRANSITION_SECONDS, CameraSettings, advance_rig, camera_view,
+from soccar_gym.camera import (TRANSITION_SECONDS, CameraSettings, advance_rig, camera_view,
                                   start_rig)
 
 SETTINGS = CameraSettings()

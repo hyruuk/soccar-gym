@@ -1,6 +1,6 @@
-"""``rocketsim-server``: a match server for players on a local network.
+"""``soccar-server``: a match server for players on a local network.
 
-    rocketsim-server [--port 47800] [--log-dir matches] [--seed N]
+    soccar-server [--port 47800] [--log-dir matches] [--seed N]
 
 It answers queries on the discovery port, takes clients' joins over TCP and their controls over
 UDP, plays its room's match (:mod:`.room`) in real time at 60 steps a second, sends every client
@@ -93,7 +93,7 @@ class MatchServer:
             self._discovery.setblocking(False)
             self.discovery_port = self._discovery.getsockname()[1]
         self.host = socket.gethostname()
-        self.room = Room(importlib.metadata.version("rocketsim-gym"), collision_meshes,
+        self.room = Room(importlib.metadata.version("soccar-gym"), collision_meshes,
                          self.host, self.port, log_folder, seed, report, clock)
         self._connections: list[_Connection] = []
         self._commands: queue.Queue[str] = queue.Queue()
@@ -347,12 +347,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         server = MatchServer(args.port, args.log_dir, args.seed, report=_print_news)
     except OSError as error:
-        parser.exit(1, f"rocketsim-server: {error}. Another server may be running on this "
+        parser.exit(1, f"soccar-server: {error}. Another server may be running on this "
                        f"computer already.\n")
-    print(f"rocketsim-server on {server.host}, port {server.port}; match logs go to "
+    print(f"soccar-server on {server.host}, port {server.port}; match logs go to "
           f"{args.log_dir.resolve()}")
     for address in _lan_addresses():
-        print(f"  players join with: rocketsim-play --join {address}:{server.port}")
+        print(f"  players join with: soccar-play --join {address}:{server.port}")
     print(f"commands: {_COMMANDS}", flush=True)
     threading.Thread(target=_read_commands, args=(server,), daemon=True).start()
     try:

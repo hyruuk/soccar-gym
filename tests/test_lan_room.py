@@ -8,13 +8,13 @@ import sys
 import numpy as np
 import pytest
 
-from rocketsim_gym.controls import NO_CONTROLS, Controls
-from rocketsim_gym.lan.protocol import (TICKS_PER_STEP, ControlsEntry, ControlsMessage,
+from soccar_gym.controls import NO_CONTROLS, Controls
+from soccar_gym.lan.protocol import (TICKS_PER_STEP, ControlsEntry, ControlsMessage,
                                         JoinRequest, Refusal, RoomStatus, Setup, Welcome)
-from rocketsim_gym.lan.room import (QUEUE_BURST, QUEUE_DEEP_STEPS, QUEUE_TARGET,
+from soccar_gym.lan.room import (QUEUE_BURST, QUEUE_DEEP_STEPS, QUEUE_TARGET,
                                     RESUME_SECONDS, SILENCE_SECONDS, ControlsQueue, Room)
-from rocketsim_gym.match import TICKS_PER_SECOND, Car, Phase, Team
-from rocketsim_gym.simulation import load_homemade_arena
+from soccar_gym.match import TICKS_PER_SECOND, Car, Phase, Team
+from soccar_gym.simulation import load_homemade_arena
 
 VERSION, MESHES = "test", load_homemade_arena()
 SETUP = Setup(1, ("blue1", "orange1"), 20)
@@ -216,7 +216,7 @@ def test_a_match_log_replays_to_its_digests_in_another_process(tmp_path):
     lab.step(blue, steps=400)
     lab.room.end(lab.clock.now)
     (log,) = tmp_path.glob("match-*.jsonl")
-    code = ("import sys; from rocketsim_gym.lan.match_log import replay_match; "
+    code = ("import sys; from soccar_gym.lan.match_log import replay_match; "
             "replay = replay_match(sys.argv[1]); print(replay.steps, len(replay.mismatched_steps))")
     result = subprocess.run([sys.executable, "-c", code, str(log)], capture_output=True,
                             text=True)

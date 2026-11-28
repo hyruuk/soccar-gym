@@ -1,6 +1,6 @@
 """Check a folder of soccar collision meshes, and write its manifest.
 
-    python -m rocketsim_gym.check_collision_meshes FOLDER
+    python -m soccar_gym.check_collision_meshes FOLDER
 
 For each ``FOLDER/soccar/*.cmf``: its triangle and vertex counts, its bounding box in UU, its
 SHA-256, and whether its RocketSim hash is one of the meshes dumped from Rocket League that
@@ -114,7 +114,7 @@ def check_collision_meshes(folder: Path) -> dict:
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: python -m rocketsim_gym.check_collision_meshes FOLDER")
+        sys.exit("usage: python -m soccar_gym.check_collision_meshes FOLDER")
     checked_folder = Path(sys.argv[1])
     checked_report = check_collision_meshes(checked_folder)
     write_manifest(checked_folder, collision_mesh_manifest(checked_folder))

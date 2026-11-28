@@ -140,7 +140,7 @@ class Renderer:
                 raise ValueError(f"{name} {size!r}: a frame's size is a positive whole number")
         self.width, self.height = width, height
         self._pads = tuple((np.array(position, float), big) for position, big in pads)
-        self._gl_thread = ThreadPoolExecutor(1, thread_name_prefix="rocketsim-gym-opengl")
+        self._gl_thread = ThreadPoolExecutor(1, thread_name_prefix="soccar-gym-opengl")
         try:
             self._on_gl_thread(self._open, arena_meshes)
         except BaseException:

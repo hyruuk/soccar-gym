@@ -1,4 +1,4 @@
-# rocketsim-gym
+# soccar-gym
 
 Rocket League-style soccar to play against bots on your own computer, 1v1, 2v2 or 3v3, and the same game as a [Gymnasium](https://gymnasium.farama.org) env for AI agents, so that a person and a model play exactly the same game. It runs on [RocketSim](https://github.com/ZealanL/RocketSim), a simulation of Rocket League's physics, on a homemade arena: nothing from Rocket League itself is needed. It is made for [fmri-gym](https://github.com/tomov/fmri-gym), which runs games for people to play in an MRI scanner.
 
@@ -28,7 +28,7 @@ Then close the terminal and open a new one, so that it finds `uv`.
 **2. Play**, whenever you like, the same command everywhere:
 
 ```bash
-uvx --from https://github.com/hyruuk/rocketsim-gym/archive/main.zip rocketsim-play
+uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play
 ```
 
 The game opens fullscreen on its start menu: play against bots (1v1 to 3v3, any length), host or join a match on the local network, or change the settings. The first start downloads what the game needs and takes a minute or so; later ones take seconds. F11 switches between fullscreen and a window at any time. The menu works with the arrow keys, Enter and Esc, with the mouse, or with a controller (D-pad or stick, A, B).
@@ -60,20 +60,20 @@ Every button can be bound anew, to a key, a mouse button or a controller button,
 
 ### Settings
 
-**Settings** in the menu holds the display (fullscreen, the frames' resolution, the window's size, vsync), Rocket League's camera and controller settings in the game's own units, and the controls. They are saved as you change them, in a file you can also edit (the menu's Settings screen says where: `~/.config/rocketsim-gym/settings.toml` on Linux, `~/Library/Application Support/rocketsim-gym/` on macOS, `%APPDATA%\rocketsim-gym\` on Windows), and apply from the next match.
+**Settings** in the menu holds the display (fullscreen, the frames' resolution, the window's size, vsync), Rocket League's camera and controller settings in the game's own units, and the controls. They are saved as you change them, in a file you can also edit (the menu's Settings screen says where: `~/.config/soccar-gym/settings.toml` on Linux, `~/Library/Application Support/soccar-gym/` on macOS, `%APPDATA%\soccar-gym\` on Windows), and apply from the next match.
 
-Flags set the same things for one run, without saving them, for example `--windowed --window 1920x1080`, or a Rocket League player's own camera and controller settings: `--field-of-view 110 --distance 270 --height 100 --angle -3 --stiffness 0.45 --transition-speed 1.2 --deadzone 0.05 --steering-sensitivity 1.3 --aerial-sensitivity 1.3`. `--settings FILE` uses another settings file, `--list-controllers` lists the controllers the game sees, and `rocketsim-play --help` lists everything.
+Flags set the same things for one run, without saving them, for example `--windowed --window 1920x1080`, or a Rocket League player's own camera and controller settings: `--field-of-view 110 --distance 270 --height 100 --angle -3 --stiffness 0.45 --transition-speed 1.2 --deadzone 0.05 --steering-sensitivity 1.3 --aerial-sensitivity 1.3`. `--settings FILE` uses another settings file, `--list-controllers` lists the controllers the game sees, and `soccar-play --help` lists everything.
 
 In fullscreen, the frames are drawn the screen's shape at most 1080 pixels tall, and the screen scales them up: taller frames take longer to draw than a frame lasts on a laptop's graphics. `--resolution 2560x1440` (or Settings › Display) draws them bigger.
 
-**For experiments**, `--experiment` runs from the flags alone, the same on every computer: no menu, no settings file (unless `--settings` names one, which is then only read, never written), a 1280x720 window unless `--fullscreen` or `--window` says otherwise, frames of the window's size unless `--resolution`, and Esc quits. For example, `rocketsim-play --experiment --seconds 300 --input digital --fullscreen`.
+**For experiments**, `--experiment` runs from the flags alone, the same on every computer: no menu, no settings file (unless `--settings` names one, which is then only read, never written), a 1280x720 window unless `--fullscreen` or `--window` says otherwise, frames of the window's size unless `--resolution`, and Esc quits. For example, `soccar-play --experiment --seconds 300 --input digital --fullscreen`.
 
 ### Updating
 
 `uvx` keeps the version it downloaded. To play the latest one, run once:
 
 ```bash
-uvx --refresh --from https://github.com/hyruuk/rocketsim-gym/archive/main.zip rocketsim-play
+uvx --refresh --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play
 ```
 
 ### If it does not start
@@ -109,14 +109,14 @@ One computer hosts the match and plays blue; the other joins it and plays orange
 2. Start the server in a terminal, and leave it running:
 
    ```bash
-   uvx --from https://github.com/hyruuk/rocketsim-gym/archive/main.zip rocketsim-server
+   uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-server
    ```
 
-   It prints this computer's address, in a line such as `players join with: rocketsim-play --join 192.168.1.20:47800`. On a Mac, put `caffeinate -i ` in front of the command, so that the Mac does not doze.
+   It prints this computer's address, in a line such as `players join with: soccar-play --join 192.168.1.20:47800`. On a Mac, put `caffeinate -i ` in front of the command, so that the Mac does not doze.
 3. Join as blue, in a second terminal:
 
    ```bash
-   uvx --from https://github.com/hyruuk/rocketsim-gym/archive/main.zip rocketsim-play --join 127.0.0.1:47800 --seats blue1,orange1 --seat blue1
+   uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play --join 127.0.0.1:47800 --seats blue1,orange1 --seat blue1
    ```
 
    A window opens, waiting for orange.
@@ -124,7 +124,7 @@ One computer hosts the match and plays blue; the other joins it and plays orange
 **On the computer that joins**, with the address the server printed in place of `HOST_ADDRESS`:
 
 ```bash
-uvx --from https://github.com/hyruuk/rocketsim-gym/archive/main.zip rocketsim-play --join HOST_ADDRESS:47800 --seats blue1,orange1 --seat orange1
+uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play --join HOST_ADDRESS:47800 --seats blue1,orange1 --seat orange1
 ```
 
 The first run downloads the game, in a minute or so. As soon as both players are in, the countdown starts on both screens. After a match, Enter in both windows plays another.
@@ -134,7 +134,7 @@ The first run downloads the game, in a minute or so. As soon as both players are
 The first player to join sets the match: `--team-size` and `--seconds` as on a single computer, `--seats` the cars people drive (bots drive the others), and `--seat` their own. For a 2v2 with both players on blue against two bots:
 
 ```bash
-uvx --from https://github.com/hyruuk/rocketsim-gym/archive/main.zip rocketsim-play --join HOST_ADDRESS:47800 --team-size 2 --seats blue1,blue2 --seat blue1
+uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play --join HOST_ADDRESS:47800 --team-size 2 --seats blue1,blue2 --seat blue1
 ```
 
 The others join that match with `--join HOST_ADDRESS:47800` alone, taking the first free seat, or the one `--seat` names. Without an address, `--join` looks for the server on the network by itself, where the network lets it. Each player sees a waiting screen until everyone is in.
@@ -149,13 +149,13 @@ While a match is on, the server's terminal takes these:
 - `end`: the match ends now.
 - `quit`: the server stops.
 
-Its console takes the keyboard, so for real sessions it belongs on a computer nobody plays on. Each match's log goes to `matches/`, with every player's controls, step by step; `rocketsim_gym.lan.match_log.replay_match(path)` plays it again and checks that it gives the same match, which it does on the server's computer.
+Its console takes the keyboard, so for real sessions it belongs on a computer nobody plays on. Each match's log goes to `matches/`, with every player's controls, step by step; `soccar_gym.lan.match_log.replay_match(path)` plays it again and checks that it gives the same match, which it does on the server's computer.
 
 ### If it does not connect
 
 - **"nothing answers" or "no answer within 3 s"**: the server is not running at that address, or the network keeps the computers apart, as campus and guest Wi-Fi often do; `ping HOST_ADDRESS` from the joining computer tells which. A home router, a phone hotspot or a cable between the two computers then does.
 - **The host's match pauses at once, and the other player stays on "Joining the match"**: the join got through, but the game's own traffic (UDP) does not reach the host. Its firewall drops it (see step 1 above), or, on a computer an institution manages, security software (Cisco Secure Client, for one) does, whatever you allow. Then let the other computer host.
-- **"a server is already running on this computer"**, on Host a LAN match: a `rocketsim-server` started from a terminal holds the port; join it with Join a LAN match instead, or stop it.
+- **"a server is already running on this computer"**, on Host a LAN match: a `soccar-server` started from a terminal holds the port; join it with Join a LAN match instead, or stop it.
 - **"no OpenGL 3.3 context"**: see "If it does not start" above.
 
 Wired is best; Wi-Fi works, with occasional hiccups. A player's controls take a frame or two longer to show than on their own computer, and the server applies every one of them in order, so a quick tap is never lost.
@@ -169,14 +169,14 @@ Early. What works today: a whole 1v1, 2v2 or 3v3 match on the homemade arena wit
 ## Use it from Python
 
 ```bash
-pip install https://github.com/hyruuk/rocketsim-gym/archive/main.zip
+pip install https://github.com/hyruuk/soccar-gym/archive/main.zip
 ```
 
 ```python
 import gymnasium
-import rocketsim_gym  # registers RocketSimSoccar-v0
+import soccar_gym  # registers Soccar-v0
 
-env = gymnasium.make("RocketSimSoccar-v0", match_seconds=60, team_size=2)
+env = gymnasium.make("Soccar-v0", match_seconds=60, team_size=2)
 observation, info = env.reset(seed=0)
 terminated = False
 while not terminated:
@@ -226,7 +226,7 @@ Analog:
 | 8 | air_roll_left | 0 to 1 | roll -1 |
 | 9 | air_roll_right | 0 to 1 | roll +1 |
 
-**Observation**: in Rocket League's units (uu, uu/s, rad/s), 87 values in 1v1, 127 in 2v2 and 167 in 3v3 (`rocketsim_gym.env.observation_size`), in this order:
+**Observation**: in Rocket League's units (uu, uu/s, rad/s), 87 values in 1v1, 127 in 2v2 and 167 in 3v3 (`soccar_gym.env.observation_size`), in this order:
 
 | Values | What |
 |---|---|
@@ -249,25 +249,25 @@ RocketSim simulates Rocket League's physics but needs the arena's collision mesh
 
 ## What is here
 
-- `rocketsim_gym.env`: `SoccarEnv`, registered as `RocketSimSoccar-v0`: a match simulation, and a view behind the agent's car.
-- `rocketsim_gym.simulation`: `MatchSimulation`, one match on RocketSim played a step at a time: the cars its clients drive obey the controls they give, and bots drive the others.
-- `rocketsim_gym.snapshot`: `Snapshot`, a match at the end of a step, everything a view, the observation and `sample()` read, and its bytes. It keeps RocketSim's float32 values as they are, so an unpacked snapshot gives the same observation, sample and frame as the one it was packed from.
-- `rocketsim_gym.view`: `SoccarView`, one player's view of a match: the camera behind their car, on car cam or ball cam, and the frame with the on-screen display, drawn from snapshots.
-- `rocketsim_gym.lan`: matches over a local network. `protocol` is what servers and clients say to each other; `room` is a server's room and the rules it follows (who may join, when a match starts, pauses and goes on, each player's controls queued in order); `server` is `rocketsim-server`; `connection` finds servers and joins one; `client` is a player's side, with the buffer that shows the server's frames in order; `match_log` is a match's log, and replaying it.
-- `rocketsim_gym.boost_pads`: the field's boost pads, written out so that a computer without RocketSim draws them.
-- `rocketsim_gym.pacing`: keeping time for the play window's and the server's loops.
-- `rocketsim_gym.match`: the match rules, a state machine told what happened each tick and answering what the arena must do.
-- `rocketsim_gym.controls`: the inputs, digital or analog, and the car controls they make through a player's controller settings.
-- `rocketsim_gym.bot`: the bots: whose turn it is at the ball, where the others wait, the ball-chaser, and the watch that frees a stuck car.
-- `rocketsim_gym.camera`: car cam and ball cam, the rig behind the car that follows it.
-- `rocketsim_gym.renderer`: draws the frames offscreen with OpenGL (moderngl): the arena the physics uses, the ball, the cars and the boost pads.
-- `rocketsim_gym.hud`: the on-screen display, what it shows at each moment of a match and how it is painted.
-- `rocketsim-play` (`python -m rocketsim_gym.play`): the play window: its flags, the loop that shows the menus or the match, reading the inputs through the player's bindings, and the server it starts when it hosts.
-- `rocketsim_gym.menu`: the start menu and the pause menu, as screens of rows driven by commands (no window, for testing), and their painter.
-- `rocketsim_gym.settings`: the player's settings (display, camera, controller, bindings), the file that keeps them, and where it is on each platform.
-- `rocketsim_gym.engine`: `load_rocketsim(folder, manifest)` loads RocketSim with one folder of meshes per process, after checking every file against its manifest; `SoccarArena` is a soccar arena of one car a team or more, placed only by setting state and stepped a tick at a time, each tick's goal, touches and demolitions reported.
-- `rocketsim_gym.arena_geometry`: the homemade arena as one triangle mesh (`build_homemade_soccar_arena`), and RocketSim's collision-mesh files: read, write, their SHA-256 manifest, and RocketSim's own mesh hash. RocketSim adds the floor, a ceiling plane and the side walls itself; the mesh is everything else (the curves into the walls and the ceiling, corner and back walls, the ceiling, the goals). `python -m rocketsim_gym.arena_geometry FOLDER` writes it, as `rocketsim_gym/collision_meshes/homemade/` holds it.
-- `python -m rocketsim_gym.check_collision_meshes FOLDER`: describes each mesh file, loads the folder, measures how the arena plays (rest heights, a shot at each goal, a drive up a wall), and writes the folder's manifest and a report.
+- `soccar_gym.env`: `SoccarEnv`, registered as `Soccar-v0`: a match simulation, and a view behind the agent's car.
+- `soccar_gym.simulation`: `MatchSimulation`, one match on RocketSim played a step at a time: the cars its clients drive obey the controls they give, and bots drive the others.
+- `soccar_gym.snapshot`: `Snapshot`, a match at the end of a step, everything a view, the observation and `sample()` read, and its bytes. It keeps RocketSim's float32 values as they are, so an unpacked snapshot gives the same observation, sample and frame as the one it was packed from.
+- `soccar_gym.view`: `SoccarView`, one player's view of a match: the camera behind their car, on car cam or ball cam, and the frame with the on-screen display, drawn from snapshots.
+- `soccar_gym.lan`: matches over a local network. `protocol` is what servers and clients say to each other; `room` is a server's room and the rules it follows (who may join, when a match starts, pauses and goes on, each player's controls queued in order); `server` is `soccar-server`; `connection` finds servers and joins one; `client` is a player's side, with the buffer that shows the server's frames in order; `match_log` is a match's log, and replaying it.
+- `soccar_gym.boost_pads`: the field's boost pads, written out so that a computer without RocketSim draws them.
+- `soccar_gym.pacing`: keeping time for the play window's and the server's loops.
+- `soccar_gym.match`: the match rules, a state machine told what happened each tick and answering what the arena must do.
+- `soccar_gym.controls`: the inputs, digital or analog, and the car controls they make through a player's controller settings.
+- `soccar_gym.bot`: the bots: whose turn it is at the ball, where the others wait, the ball-chaser, and the watch that frees a stuck car.
+- `soccar_gym.camera`: car cam and ball cam, the rig behind the car that follows it.
+- `soccar_gym.renderer`: draws the frames offscreen with OpenGL (moderngl): the arena the physics uses, the ball, the cars and the boost pads.
+- `soccar_gym.hud`: the on-screen display, what it shows at each moment of a match and how it is painted.
+- `soccar-play` (`python -m soccar_gym.play`): the play window: its flags, the loop that shows the menus or the match, reading the inputs through the player's bindings, and the server it starts when it hosts.
+- `soccar_gym.menu`: the start menu and the pause menu, as screens of rows driven by commands (no window, for testing), and their painter.
+- `soccar_gym.settings`: the player's settings (display, camera, controller, bindings), the file that keeps them, and where it is on each platform.
+- `soccar_gym.engine`: `load_rocketsim(folder, manifest)` loads RocketSim with one folder of meshes per process, after checking every file against its manifest; `SoccarArena` is a soccar arena of one car a team or more, placed only by setting state and stepped a tick at a time, each tick's goal, touches and demolitions reported.
+- `soccar_gym.arena_geometry`: the homemade arena as one triangle mesh (`build_homemade_soccar_arena`), and RocketSim's collision-mesh files: read, write, their SHA-256 manifest, and RocketSim's own mesh hash. RocketSim adds the floor, a ceiling plane and the side walls itself; the mesh is everything else (the curves into the walls and the ceiling, corner and back walls, the ceiling, the goals). `python -m soccar_gym.arena_geometry FOLDER` writes it, as `soccar_gym/collision_meshes/homemade/` holds it.
+- `python -m soccar_gym.check_collision_meshes FOLDER`: describes each mesh file, loads the folder, measures how the arena plays (rest heights, a shot at each goal, a drive up a wall), and writes the folder's manifest and a report.
 - [DUMPING_COLLISION_MESHES.md](DUMPING_COLLISION_MESHES.md): the brief for dumping Rocket League's own meshes on a Windows PC with the game, for a person or an agent such as Claude Code.
 
 ## Traps
@@ -280,10 +280,10 @@ RocketSim simulates Rocket League's physics but needs the arena's collision mesh
 ## Development
 
 ```bash
-git clone https://github.com/hyruuk/rocketsim-gym
-cd rocketsim-gym
+git clone https://github.com/hyruuk/soccar-gym
+cd soccar-gym
 uv sync
-uv run rocketsim-play
+uv run soccar-play
 uv run pytest
 uv run ruff check .
 ```
@@ -292,6 +292,6 @@ The tests check the arena's mesh and how RocketSim plays it (rest heights, drive
 
 ## License
 
-MIT, in [LICENSE](LICENSE). RocketSim, by ZealanL, is MIT too; its Python bindings are by mtheall. The on-screen text is set in Russo One, by Jovanny Lemonad, under the SIL Open Font License ([rocketsim_gym/fonts/OFL.txt](rocketsim_gym/fonts/OFL.txt)).
+MIT, in [LICENSE](LICENSE). RocketSim, by ZealanL, is MIT too; its Python bindings are by mtheall. The on-screen text is set in Russo One, by Jovanny Lemonad, under the SIL Open Font License ([soccar_gym/fonts/OFL.txt](soccar_gym/fonts/OFL.txt)).
 
 Rocket League is a trademark of Psyonix. This project is not affiliated with or endorsed by Psyonix or Epic Games.

@@ -1,4 +1,4 @@
-"""``RocketSimSoccar-v0``: a whole soccar match, 1v1, 2v2 or 3v3: against scripted bots on this
+"""``Soccar-v0``: a whole soccar match, 1v1, 2v2 or 3v3: against scripted bots on this
 computer, or with other players over a local network."""
 
 from __future__ import annotations
@@ -77,17 +77,17 @@ def _settings(kind, values: Mapping[str, float] | None, name: str):
 
 class SoccarEnv(gymnasium.Env):
     """A Rocket League-style soccar match, 1v1, 2v2 or 3v3: the agent drives blue's first car,
-    scripted bots every other one (:mod:`rocketsim_gym.bot`), on RocketSim physics and the
+    scripted bots every other one (:mod:`soccar_gym.bot`), on RocketSim physics and the
     homemade arena.
 
-    The match follows Rocket League's rules (:mod:`rocketsim_gym.match`): a countdown before
+    The match follows Rocket League's rules (:mod:`soccar_gym.match`): a countdown before
     each kickoff, a clock that starts at the first touch, a pause after each goal, play to the
     ball's landing at 0:00, overtime on a tie, and demolished cars back after 3 s. The kickoff
     and respawn spots are drawn from the env's own random generator, seeded by ``reset``; the
     same seed and the same actions give the same match.
 
     **LAN play**: given a ``server``, the env is instead one player's seat, ``seat``, in a match
-    that a match server plays for the players on a local network (:mod:`rocketsim_gym.lan`), with
+    that a match server plays for the players on a local network (:mod:`soccar_gym.lan`), with
     bots in the seats no player has. Its action, observation, sample and frames are the same as
     on this computer, from its seat's car; ``reset`` joins the server's room, and the match starts
     once every seat's player is ready (from their first step). The reward is the seat's team's,
@@ -97,7 +97,7 @@ class SoccarEnv(gymnasium.Env):
     shows such records again in place of the network's.
 
     **Action**: a game controller, by ``input_mode`` (the tables are in
-    :mod:`rocketsim_gym.controls`): ``"digital"``, twelve buttons each held or not
+    :mod:`soccar_gym.controls`): ``"digital"``, twelve buttons each held or not
     (``MultiBinary(12)``), the sticks and triggers at full deflection; or ``"analog"``, the
     triggers and the stick as far as they are pushed and six buttons (``Box(10)``), through the
     player's ``controller`` settings. The car obeys it except in a countdown and while it is
@@ -118,8 +118,8 @@ class SoccarEnv(gymnasium.Env):
 
     **Frames**: with ``render_mode="rgb_array"``, :meth:`render` returns the frame of the
     latest step, as Rocket League's camera behind the agent's car sees it: car cam, or ball cam
-    (:mod:`rocketsim_gym.camera`), with Rocket League's on-screen display over it
-    (:mod:`rocketsim_gym.hud`). The camera moves in ``step``; drawing changes nothing.
+    (:mod:`soccar_gym.camera`), with Rocket League's on-screen display over it
+    (:mod:`soccar_gym.hud`). The camera moves in ``step``; drawing changes nothing.
 
     :param match_seconds: regulation time.
     :param team_size: cars a team: 1, 2 or 3.
@@ -128,10 +128,10 @@ class SoccarEnv(gymnasium.Env):
     :param render_width: a frame's width, in pixels.
     :param render_height: a frame's height, in pixels.
     :param camera: the player's camera settings, by the names and in the units of
-        :class:`~rocketsim_gym.camera.CameraSettings`; the ones left out keep their defaults.
+        :class:`~soccar_gym.camera.CameraSettings`; the ones left out keep their defaults.
     :param input_mode: ``"digital"`` or ``"analog"``.
     :param controller: the player's controller settings, by the names of
-        :class:`~rocketsim_gym.controls.ControllerSettings`; the ones left out keep theirs.
+        :class:`~soccar_gym.controls.ControllerSettings`; the ones left out keep theirs.
     :param server: for a LAN match, its server: ``"auto"`` to find the one on the network, or
         ``"HOST"`` or ``"HOST:PORT"``; None, the default, plays on this computer against bots.
     :param seat: in a LAN match, the player's car, such as ``"orange1"``.
@@ -311,7 +311,7 @@ class SoccarEnv(gymnasium.Env):
         collision meshes' SHA-256s, the cars a team and the tick rates; in a LAN match, the
         server, how it was found, the seats, and each match's id and seed."""
         provenance = {
-            "rocketsim_gym_version": importlib.metadata.version("rocketsim-gym"),
+            "soccar_gym_version": importlib.metadata.version("soccar-gym"),
             "rocketsim_version": _version_of("rocketsim"),
             "collision_meshes": dict(self._collision_meshes),
             "team_size": self._team_size,

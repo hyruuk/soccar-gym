@@ -3,11 +3,11 @@
 import numpy as np
 import pytest
 
-from rocketsim_gym.controls import Button, InputMode
-from rocketsim_gym.lan.protocol import Announcement, RoomStatus, Setup
-from rocketsim_gym.menu import (Command, Menu, MenuPainter, Request, ServerFinder,
+from soccar_gym.controls import Button, InputMode
+from soccar_gym.lan.protocol import Announcement, RoomStatus, Setup
+from soccar_gym.menu import (Command, Menu, MenuPainter, Request, ServerFinder,
                                 pause_screen, start_menu)
-from rocketsim_gym.settings import PlaySettings
+from soccar_gym.settings import PlaySettings
 
 
 class FakeFinder(ServerFinder):
@@ -217,7 +217,7 @@ def test_esc_goes_back_a_screen_and_stays_on_the_first(saved):
     assert menu.view().title == "SETTINGS"
     menu.command(Command.BACK)
     menu.command(Command.BACK)
-    assert menu.view().title == "ROCKETSIM-GYM"
+    assert menu.view().title == "SOCCAR-GYM"
 
 
 def test_the_pause_menu_resumes_on_esc_and_offers_the_hosts_commands():

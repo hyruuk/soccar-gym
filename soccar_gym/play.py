@@ -1,20 +1,20 @@
 """Play a match in a window: against bots on this computer, or with other players on this
 network, 1v1, 2v2 or 3v3.
 
-    rocketsim-play                     the start menu: play, host or join, settings
-    rocketsim-play --no-menu           straight into a match against bots
-    rocketsim-play --join [ADDRESS]    straight into a LAN match
-    rocketsim-play --experiment ...    the flags alone: no menu, no saved settings
+    soccar-play                     the start menu: play, host or join, settings
+    soccar-play --no-menu           straight into a match against bots
+    soccar-play --join [ADDRESS]    straight into a LAN match
+    soccar-play --experiment ...    the flags alone: no menu, no saved settings
 
-The start menu plays a match against bots, hosts a LAN match (it starts ``rocketsim-server``
+The start menu plays a match against bots, hosts a LAN match (it starts ``soccar-server``
 on this computer and joins it), joins one a server on this network plays, and changes the
 settings: the display, Rocket League's camera and controller settings, and what holds each
-button. The settings are kept in a file (:mod:`rocketsim_gym.settings`), and the flags given
+button. The settings are kept in a file (:mod:`soccar_gym.settings`), and the flags given
 override them for one run. The window opens fullscreen; F11 switches between fullscreen and a
 window. During a match, Esc (or a controller's Start) opens the menu: against bots it pauses the
 match; in a LAN match the match goes on.
 
-With ``--join``, the window joins the match a ``rocketsim-server`` plays on this network (the one
+With ``--join``, the window joins the match a ``soccar-server`` plays on this network (the one
 at ADDRESS, HOST or HOST:PORT, if given): in the seat ``--seat`` names, or the first free one, of
 the room's match, or, for the first player to join, of the match that ``--seats`` (the cars
 players drive), ``--team-size`` and ``--seconds`` set. ``--team-size``, ``--seconds`` or
@@ -280,10 +280,10 @@ def caption(sample: Mapping[str, Any], escape: str = "quits") -> str:
     is_over = sample["phase"] == "ended" or sample.get("room") in ("ended", "stopped", "closing")
     keys = f"Enter plays another match, Esc {escape}" if is_over else f"Esc {escape}"
     if "client" not in sample:
-        return f"rocketsim-gym: {keys}"
+        return f"soccar-gym: {keys}"
     delay = ("" if sample["input_delay"] is None
              else f", input delay {sample['input_delay']} frames")
-    return f"rocketsim-gym LAN ({sample['room'] or sample['client']}{delay}): {keys}"
+    return f"soccar-gym LAN ({sample['room'] or sample['client']}{delay}): {keys}"
 
 
 def lan_arguments(join: str, seat: str | None, seats: str | None, team_size: int,
@@ -344,7 +344,7 @@ _CONTROLLER_FLAGS = ("deadzone", "steering_sensitivity", "aerial_sensitivity")
 
 
 class HostedServer:
-    """A ``rocketsim-server`` this window started, in a process of its own, and what it says.
+    """A ``soccar-server`` this window started, in a process of its own, and what it says.
 
     :param port: its port.
     :param log_folder: where its match logs go.
@@ -357,11 +357,11 @@ class HostedServer:
         self._lines: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
         self._ready = threading.Event()
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "rocketsim_gym.lan.server", "--port", str(port),
+            [sys.executable, "-m", "soccar_gym.lan.server", "--port", str(port),
              "--log-dir", str(log_folder)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             bufsize=1, env={**os.environ, "PYTHONUNBUFFERED": "1"})
-        threading.Thread(target=self._read, daemon=True, name="rocketsim-gym-host").start()
+        threading.Thread(target=self._read, daemon=True, name="soccar-gym-host").start()
         deadline = time.monotonic() + HOST_START_SECONDS
         while not self._ready.wait(0.05):
             if self._process.poll() is not None or time.monotonic() > deadline:
@@ -444,12 +444,12 @@ class PlayWindow:
         sizes = pygame.display.get_desktop_sizes()
         self._screen = sizes[0] if sizes else None
         session = self._session()
-        self._window = Window("rocketsim-gym", size=self._window_size(session),
+        self._window = Window("soccar-gym", size=self._window_size(session),
                               fullscreen_desktop=session.fullscreen)
         try:
             self._renderer = Renderer(self._window, vsync=session.vsync)
         except pygame.error as error:
-            print(f"rocketsim-play: no vsync on this machine ({error}); frames may tear",
+            print(f"soccar-play: no vsync on this machine ({error}); frames may tear",
                   file=sys.stderr)
             self._renderer = Renderer(self._window)
         self._fullscreen = session.fullscreen
@@ -654,7 +654,7 @@ class PlayWindow:
                 self._env.reset()
                 self._playing = True
             except (ConnectionError, JoinRefused) as error:
-                print(f"rocketsim-play: {error}", file=sys.stderr)
+                print(f"soccar-play: {error}", file=sys.stderr)
                 if self._experiment:
                     return True
                 self.leave()
@@ -820,7 +820,7 @@ class PlayWindow:
 
     def _title(self) -> str:
         if self._env is None:
-            return "rocketsim-gym"
+            return "soccar-gym"
         return caption(self._env.sample(),
                        "quits" if self._experiment else
                        ("opens the menu" if self._playing else "goes back to the menu"))
@@ -841,7 +841,7 @@ def _resolution(text: str) -> tuple[int, int] | str:
 
 
 def parser() -> argparse.ArgumentParser:
-    """rocketsim-play's flags."""
+    """soccar-play's flags."""
     parser = argparse.ArgumentParser(
         description="Play Rocket League-style soccar: against bots, or with others on this "
                     "network. Without flags, a start menu opens.",
@@ -902,7 +902,7 @@ def parser() -> argparse.ArgumentParser:
                             ("stiffness", "0 to 1"), ("transition_speed", "1 to 2")):
         camera.add_argument("--" + name.replace("_", "-"), type=float, dest=name,
                             help=f"{help_text}; default {getattr(defaults, name):g}")
-    lan = parser.add_argument_group("LAN play", "join a match that rocketsim-server plays")
+    lan = parser.add_argument_group("LAN play", "join a match that soccar-server plays")
     lan.add_argument("--join", nargs="?", const="auto", metavar="ADDRESS",
                      help="join the match of the server on this network, or of the one at "
                           "ADDRESS (HOST or HOST:PORT)")
@@ -938,7 +938,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if arguments.join is None and (arguments.seat or arguments.seats):
         flags_parser.error("--seat and --seats: only with --join")
     if arguments.join is not None and arguments.seed is not None:
-        flags_parser.error("--seed: a LAN match takes the server's seeds (rocketsim-server "
+        flags_parser.error("--seed: a LAN match takes the server's seeds (soccar-server "
                            "--seed)")
     experiment = arguments.experiment
     settings_file = arguments.settings if arguments.settings is not None else (
@@ -976,7 +976,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         try:
             window.run(request)
         except (ConnectionError, JoinRefused, ValueError) as error:
-            flags_parser.exit(1, f"rocketsim-play: {error}\n")
+            flags_parser.exit(1, f"soccar-play: {error}\n")
     finally:
         window.close()
 

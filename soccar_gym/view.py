@@ -1,6 +1,6 @@
 """What one player sees of a match: Rocket League's camera behind their car, on car cam or
 ball cam, and the frame it shows with the on-screen display over it, drawn from snapshots
-(:mod:`rocketsim_gym.snapshot`).
+(:mod:`soccar_gym.snapshot`).
 
 The camera moves only when the view is given a new snapshot, as far as the match moved on;
 drawing changes nothing. A notice (a LAN match paused, say) takes the place of the match's own

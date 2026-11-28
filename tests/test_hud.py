@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from rocketsim_gym.hud import BOOST_FILL, GO_TICKS, TEAM_COLORS, Hud, HudPainter, hud_for
-from rocketsim_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, TICKS_PER_SECOND, Car,
+from soccar_gym.hud import BOOST_FILL, GO_TICKS, TEAM_COLORS, Hud, HudPainter, hud_for
+from soccar_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, TICKS_PER_SECOND, Car,
                                  Match, Team, TickEvents)
 
 ON_THE_GROUND = TickEvents(ball_on_ground=True)

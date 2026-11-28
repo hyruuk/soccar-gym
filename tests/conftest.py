@@ -2,8 +2,8 @@
 
 import pytest
 
-from rocketsim_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
-from rocketsim_gym.engine import load_rocketsim
+from soccar_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
+from soccar_gym.engine import load_rocketsim
 
 
 @pytest.fixture(scope="session", autouse=True)
