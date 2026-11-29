@@ -47,8 +47,8 @@ GOAL_FRAME = {Team.BLUE: (0.55, 0.75, 1.00), Team.ORANGE: (1.00, 0.75, 0.45)}
 PAD_BASE = (0.10, 0.22, 0.12)
 BOOST = {True: (1.00, 0.74, 0.12), False: (1.00, 0.86, 0.36)}
 
-_SIDE_WALL_X, _BACK_WALL_Y, _GOAL_BACK_Y, _CEILING_Z = 4096.0, 5120.0, 6000.0, 2044.0
-_GOAL_HALF_WIDTH, _GOAL_HEIGHT, _GOAL_FRAME_SIZE = 892.755, 642.775, 60.0
+_SIDE_WALL_X, _BACK_WALL_Y, _GOAL_BACK_Y, _CEILING_Z = 4096.0, 5120.0, 6000.0, 2048.0
+_GOAL_HALF_WIDTH, _GOAL_HEIGHT, _GOAL_FRAME_SIZE = 896.0, 640.0, 60.0
 _STRIP = 512.0
 _BALL_RADIUS = 91.25
 
@@ -340,6 +340,9 @@ def _arena_vertices(meshes: Sequence[TriangleMesh]) -> np.ndarray:
             if abs(y + _STRIP / 2) < _BACK_WALL_Y:
                 color = _wall_color(np.array([[x, y + _STRIP / 2, 0.0]]))[0]
                 parts.append(_quad((x, y, 0.0), *edges, color))
+        if abs(y + _STRIP / 2) < _BACK_WALL_Y:
+            parts.append(_quad((-_SIDE_WALL_X, y, _CEILING_Z), (0.0, _STRIP, 0.0),
+                               (2 * _SIDE_WALL_X, 0.0, 0.0), CEILING))
     parts.append(_quad((-_SIDE_WALL_X, -20.0, 1.0), (2 * _SIDE_WALL_X, 0.0, 0.0),
                        (0.0, 40.0, 0.0), FIELD_LINE))
     # Each goal's posts and crossbar: boxes just behind the back wall's face, so that only

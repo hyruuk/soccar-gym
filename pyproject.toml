@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soccar-gym"
-version = "0.4.0"
+version = "0.5.0"
 description = "Rocket League-style soccar as a Gymnasium env, on RocketSim physics and a homemade arena."
 readme = "README.md"
 requires-python = ">=3.11"

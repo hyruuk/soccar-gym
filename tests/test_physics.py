@@ -8,8 +8,15 @@ import numpy as np
 import pytest
 import RocketSim as rs
 
-from soccar_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
+from soccar_gym.arena_geometry import (HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME,
+                                       SoccarArenaDimensions, read_manifest)
 from soccar_gym.engine import check_collision_meshes_folder, load_rocketsim, new_soccar_arena
+
+
+DIMENSIONS = SoccarArenaDimensions()
+#: The outside of a post and the top of the crossbar, on the back wall's face.
+POST_X, CROSSBAR_Z = DIMENSIONS.goal_mouth_half_width, DIMENSIONS.goal_mouth_height
+BALL_RADIUS = rs.RLConst.BALL_COLLISION_RADIUS_SOCCAR
 
 
 def _car(arena, position, yaw=0.0, boost=100.0):
@@ -63,22 +70,52 @@ def test_a_car_drives_up_a_wall_onto_the_ceiling(start, yaw):
 
 
 @pytest.mark.parametrize("side", [1, -1])
-def test_a_shot_scores_once_for_the_team_attacking_that_goal(side):
-    arena, ball = _ball_after((0, side * 4000, 93.15), (0, side * 2000, 0), 120 * 3)
+def test_a_shot_scores_once_and_the_back_of_the_goal_sends_the_ball_out_again(side):
+    arena = new_soccar_arena()
+    arena.ball.set_state(rs.BallState(pos=rs.Vec(0, side * 4000, 93.15),
+                                      vel=rs.Vec(0, side * 2000, 0)))
+    deepest, highest = 0.0, 0.0
+    for _ in range(120 * 3):
+        arena.step(1)
+        ball = arena.ball.get_state()
+        deepest, highest = max(deepest, side * ball.pos.y), max(highest, ball.pos.z)
     assert (arena.blue_score, arena.orange_score) == ((1, 0) if side > 0 else (0, 1))
-    assert abs(ball.pos.y) > 5215 and abs(ball.pos.x) < 892.755
+    # The ball rolls up the curve at the back of the goal, and comes back out over the line.
+    assert DIMENSIONS.goal_back_y - BALL_RADIUS - 10 < deepest < DIMENSIONS.goal_back_y
+    assert highest > DIMENSIONS.goal_back_center_z + BALL_RADIUS
+    assert side * ball.pos.y < DIMENSIONS.back_wall_y + BALL_RADIUS and side * ball.vel.y < 0
+
+
+@pytest.mark.parametrize("x", [0, 700, -820])
+def test_a_car_drives_up_the_back_of_a_goal_onto_its_roof_and_out(x):
+    arena = new_soccar_arena()
+    car = arena.add_car(rs.Team.BLUE, rs.CarConfig.OCTANE)
+    car.set_state(rs.CarState(pos=rs.Vec(x, 4300, 17), vel=rs.Vec(0, 1400, 0), boost=100.0,
+                              rot_mat=rs.Angle(math.pi / 2, 0, 0).as_rot_mat()))
+    car.set_controls(rs.CarControls(throttle=1, boost=True))
+    on_the_roof = 0
+    for _ in range(120 * 2):
+        arena.step(1)
+        state = car.get_state()
+        on_the_roof += (state.pos.y > DIMENSIONS.back_wall_y and state.rot_mat.up.z < -0.9
+                        and all(state.wheels_with_contact))
+    assert on_the_roof > 10
+    assert state.pos.y < DIMENSIONS.back_wall_y and state.vel.y < -1000
 
 
 @pytest.mark.parametrize("position, expected_direction", [
-    ((892.755 + 40, 4900, 300), (1, -1, 0)),     # past the post's outer edge: out and back
-    ((892.755 - 40, 4900, 300), (-1, -1, 0)),    # past its inner edge: in and back
-    ((0, 4900, 642.775 + 40), (0, -1, 1)),       # over the crossbar's top edge: up and back
-    ((0, 4900, 642.775 - 40), (0, -1, -1)),      # under it: down and back
+    ((POST_X + 100, 4900, 300), (0, -1, None)),      # a ball's radius outside a post: back
+    ((POST_X - 40, 4900, 300), (-1, -1, None)),      # past a post's inner edge: in and back
+    ((0, 4900, CROSSBAR_Z + 100), (0, -1, None)),    # a ball's radius over the crossbar: back
+    ((0, 4900, CROSSBAR_Z - 40), (0, -1, -1)),       # under its edge: down and back
 ], ids=["post outside", "post inside", "crossbar above", "crossbar below"])
 def test_the_goal_frame_deflects_a_ball_that_clips_it(position, expected_direction):
     arena, ball = _ball_after(position, (0, 3000, 0), 15)
     for velocity, direction in zip(ball.vel.as_tuple(), expected_direction):
-        assert direction == 0 or math.copysign(1, velocity) == direction
+        if direction == 0:
+            assert abs(velocity) < 1
+        elif direction is not None:
+            assert math.copysign(1, velocity) == direction
     assert arena.blue_score == 0
 
 
@@ -88,12 +125,12 @@ def test_nothing_leaves_the_arena():
     def inside(margin):
         while True:
             point = rng.uniform([-3800, -4800, 150], [3800, 4800, 1800])
-            if abs(point[0]) + abs(point[1]) < 8064 - 512 - margin:
+            if abs(point[0]) + abs(point[1]) < DIMENSIONS.corner_wall_line - 512 - margin:
                 return point
 
     def has_left(position):
         x, y, z = position
-        in_goal = abs(x) <= 892.755 + 30 and z <= 642.775 + 30
+        in_goal = abs(x) <= POST_X + 30 and z <= CROSSBAR_Z + 30
         return (abs(x) > 4101 or not -5 < z < 2053 or abs(x) + abs(y) > 8074
                 or abs(y) > (6005 if in_goal else 5125))
 

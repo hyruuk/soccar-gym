@@ -1,10 +1,12 @@
 """The homemade soccar arena as one triangle mesh, and RocketSim's collision-mesh files.
 
-RocketSim adds a soccar arena's floor, a ceiling plane and the two side walls itself. This mesh
-is the rest, built from Rocket League's published field dimensions: the curves from the floor
-up the walls and from the walls into the ceiling, the corner and back walls with their goal
-mouths, the ceiling, and the two goals. The curve radii and the rounding where two walls meet
-are estimates. Lengths here are Unreal units (UU); a collision-mesh file holds Bullet units.
+RocketSim adds a soccar arena's floor, ceiling and two side walls itself, as planes. This mesh
+is the rest: the curves from the floor up the walls and from the walls into the ceiling, the
+corner and back walls with their goal mouths, and the two goals, round at the back. It holds
+nothing from the game: it is built here from the arena's dimensions
+(:class:`SoccarArenaDimensions`), which are Rocket League's published ones and, for the curves
+and the goals, lengths measured on the community's reference meshes. Lengths here are Unreal
+units (UU); a collision-mesh file holds Bullet units.
 
 ``python -m soccar_gym.arena_geometry FOLDER`` writes the homemade arena into ``FOLDER``:
 its mesh file under ``soccar/``, and a manifest of the file's SHA-256.
@@ -46,22 +48,72 @@ class SoccarArenaDimensions:
     """The shape of a soccar arena, in UU. The defaults are the homemade arena.
 
     :ivar corner_wall_line: ``|x| + |y|`` along the four corner walls.
+    :ivar side_floor_curve_radius: the curve from the floor up a side wall or a corner wall.
+    :ivar back_floor_curve_radius: the curve from the floor up a back wall, away from the goal.
+    :ivar back_floor_curve_narrows_from_x: nearer the goal than this ``|x|``, the back wall's
+        floor curve narrows...
+    :ivar back_floor_curve_narrows_to_x: ...down to the goal's own rounding at this ``|x|``.
     :ivar wall_joint_radius: the radius, seen from above, that rounds off where two walls meet.
-    :ivar longest_edge: no piece of a flat wall, the goals or the ceiling is longer than this.
+    :ivar goal_half_width: from the middle of a goal to the inside of a post.
+    :ivar goal_height: from the floor to the underside of the crossbar.
+    :ivar goal_edge_bevel: how much of the posts' and the crossbar's edge is cut off, along
+        the back wall and into the goal, by one flat face.
+    :ivar goal_rounding_radius: the rounding inside a goal, where its sides meet its floor, its
+        roof and its back, and of the top corners of its mouth.
+    :ivar goal_back_radius: the back of a goal is a curve of this radius from its floor to its
+        roof, deepest at ``goal_back_y``...
+    :ivar goal_back_center_z: ...around a line this high.
+    :ivar goal_floor_flat_depth: a goal's floor is flat this far in, then rises to its back.
+    :ivar goal_roof_flat_depth: a goal's roof is flat this far in, then slopes down to its back.
+    :ivar longest_edge: no piece of a flat wall or of a goal is much longer than this.
     """
 
     side_wall_x: float = 4096.0
     back_wall_y: float = 5120.0
     corner_wall_line: float = 8064.0
-    ceiling_z: float = 2044.0
-    floor_curve_radius: float = 256.0
-    ceiling_curve_radius: float = 256.0
-    wall_joint_radius: float = 512.0
-    goal_half_width: float = 892.755
-    goal_height: float = 642.775
+    ceiling_z: float = 2048.0
+    side_floor_curve_radius: float = 256.0
+    back_floor_curve_radius: float = 160.0
+    back_floor_curve_narrows_from_x: float = 1344.0
+    back_floor_curve_narrows_to_x: float = 960.0
+    ceiling_curve_radius: float = 512.0
+    wall_joint_radius: float = 866.0
+    goal_half_width: float = 896.0
+    goal_height: float = 640.0
     goal_back_y: float = 6000.0
+    goal_edge_bevel: float = 8.0
+    goal_rounding_radius: float = 96.0
+    goal_back_radius: float = 240.0
+    goal_back_center_z: float = 256.0
+    goal_floor_flat_depth: float = 234.7
+    goal_roof_flat_depth: float = 224.0
     segments_per_quarter_circle: int = 16
     longest_edge: float = 256.0
+
+    @property
+    def goal_mouth_half_width(self) -> float:
+        """From the middle of a goal to the outside of a post's bevel, on the back wall."""
+        return self.goal_half_width + self.goal_edge_bevel
+
+    @property
+    def goal_mouth_height(self) -> float:
+        """From the floor to the top of the crossbar's bevel, on the back wall."""
+        return self.goal_height + self.goal_edge_bevel
+
+    @property
+    def goal_flat_half_width(self) -> float:
+        """From the middle of a goal to where its floor and roof start to curve into a side."""
+        return self.goal_half_width - self.goal_rounding_radius
+
+    @property
+    def goal_side_top(self) -> float:
+        """How high a goal's side and its post stand upright, under the roof's rounding."""
+        return self.goal_height - self.goal_rounding_radius
+
+    @property
+    def wall_top(self) -> float:
+        """How high the walls stand upright, under the ceiling curve."""
+        return self.ceiling_z - self.ceiling_curve_radius
 
 
 @dataclass(frozen=True)
@@ -98,11 +150,13 @@ class _Footprint:
 
     :ivar points: ``(n, 2)`` positions on the floor.
     :ivar inward: ``(n, 2)`` unit normals pointing into the field.
+    :ivar floor_curve_radii: ``(n,)`` the radius of the floor curve at each point.
     :ivar spans: what lies between point ``i`` and point ``i + 1``.
     """
 
     points: np.ndarray
     inward: np.ndarray
+    floor_curve_radii: np.ndarray
     spans: tuple[_Span, ...]
 
 
@@ -146,6 +200,31 @@ class _MeshBuilder:
         self.add_triangle(a, b, c, facing)
         self.add_triangle(a, c, d, facing)
 
+    def add_grid(self, points: np.ndarray, facing: np.ndarray) -> None:
+        """Add the surface through ``points``, ``(rows, columns, 3)``, a quad between each four
+        neighbours, each facing its own ``facing``, ``(rows - 1, columns - 1, 3)``."""
+        for i in range(points.shape[0] - 1):
+            for j in range(points.shape[1] - 1):
+                self.add_quad(points[i, j], points[i + 1, j], points[i + 1, j + 1],
+                              points[i, j + 1], facing[i, j])
+
+    def add_strip(self, lower: np.ndarray, upper: np.ndarray, facing) -> None:
+        """Add the surface between two rows of points that run the same way, ``(n, 3)`` and
+        ``(m, 3)``, as triangles; ``facing(middle)`` is the way the one around ``middle``
+        faces."""
+        i = j = 0
+        while i < len(lower) - 1 or j < len(upper) - 1:
+            steps_lower = j == len(upper) - 1 or (
+                i < len(lower) - 1
+                and (i + 1) * (len(upper) - 1) <= (j + 1) * (len(lower) - 1))
+            if steps_lower:
+                corners = (lower[i], lower[i + 1], upper[j])
+                i += 1
+            else:
+                corners = (lower[i], upper[j + 1], upper[j])
+                j += 1
+            self.add_triangle(*corners, facing(np.mean(corners, axis=0)))
+
     def mesh(self) -> TriangleMesh:
         return TriangleMesh(np.array(self._vertices, dtype=np.float64),
                             np.array(self._triangles, dtype=np.int32))
@@ -157,15 +236,36 @@ def build_homemade_soccar_arena(
 
     :param dimensions: the arena's shape.
     :return: one mesh, every triangle facing the playable volume.
+    :raises ValueError: the dimensions do not fit together.
     """
+    _check(dimensions)
     footprint = _footprint(dimensions)
-    profile = _profile(dimensions)
     builder = _MeshBuilder()
-    _add_walls_and_curves(builder, footprint, profile, dimensions)
-    _add_ceiling(builder, footprint, dimensions)
+    _add_walls_and_curves(builder, footprint, dimensions)
     for side in (1.0, -1.0):
-        _add_goal(builder, footprint, profile, dimensions, side)
+        _add_goal(builder, footprint, dimensions, side)
     return builder.mesh()
+
+
+def _check(dimensions: SoccarArenaDimensions) -> None:
+    d = dimensions
+    if not (0 < d.goal_edge_bevel and 0 < d.goal_rounding_radius < d.goal_back_radius
+            and d.goal_rounding_radius < min(d.goal_half_width, d.goal_height / 2)):
+        raise ValueError("the goal's roundings must fit inside it")
+    if not (d.goal_back_center_z - d.goal_back_radius >= 0
+            and d.goal_back_center_z + d.goal_back_radius < d.goal_height
+            and d.goal_edge_bevel < min(d.goal_floor_flat_depth, d.goal_roof_flat_depth)
+            and max(d.goal_floor_flat_depth, d.goal_roof_flat_depth)
+            < d.goal_back_y - d.back_wall_y - d.goal_back_radius):
+        raise ValueError("the curve at the back of the goal must fit between its floor and roof")
+    if not (d.goal_mouth_half_width <= d.back_floor_curve_narrows_to_x
+            < d.back_floor_curve_narrows_from_x
+            < d.corner_wall_line - d.back_wall_y - d.wall_joint_radius):
+        raise ValueError("the back wall's floor curve must narrow between the goal and the "
+                         "corner")
+    if not (d.goal_rounding_radius <= d.back_floor_curve_radius <= d.side_floor_curve_radius
+            < d.goal_side_top and d.goal_mouth_height < d.wall_top):
+        raise ValueError("the goal's mouth must be on the upright part of the back wall")
 
 
 def _subdivided(breakpoints: list[float], longest: float) -> list[float]:
@@ -175,6 +275,11 @@ def _subdivided(breakpoints: list[float], longest: float) -> list[float]:
         pieces = max(1, math.ceil(abs(b - a) / longest - _TOLERANCE))
         values += [a + (b - a) * i / pieces for i in range(1, pieces)] + [b]
     return values
+
+
+def _quarter_angles(dimensions: SoccarArenaDimensions) -> np.ndarray:
+    """The angles (radians) of a quarter circle's points, from 0 to a right angle."""
+    return np.linspace(0.0, math.pi / 2, dimensions.segments_per_quarter_circle + 1)
 
 
 def _left_normal(direction: np.ndarray) -> np.ndarray:
@@ -187,6 +292,16 @@ def _turn(incoming: np.ndarray, outgoing: np.ndarray) -> float:
     return math.acos(float(np.clip(np.dot(incoming, outgoing), -1.0, 1.0)))
 
 
+def _back_floor_curve_radius(x: float, dimensions: SoccarArenaDimensions) -> float:
+    """The radius of a back wall's floor curve at ``x``: the goal's rounding beside the goal,
+    widening smoothly to the back wall's own away from it."""
+    near, far = dimensions.back_floor_curve_narrows_to_x, dimensions.back_floor_curve_narrows_from_x
+    t = float(np.clip((abs(x) - near) / (far - near), 0.0, 1.0))
+    return (dimensions.goal_rounding_radius + (dimensions.back_floor_curve_radius
+                                               - dimensions.goal_rounding_radius)
+            * t * t * (3 - 2 * t))
+
+
 def _footprint(dimensions: SoccarArenaDimensions) -> _Footprint:
     """The foot of the walls: an octagon with its eight joints rounded off."""
     x_side, y_back = dimensions.side_wall_x, dimensions.back_wall_y
@@ -196,24 +311,32 @@ def _footprint(dimensions: SoccarArenaDimensions) -> _Footprint:
                         (-x_back_end, y_back), (-x_side, y_side_end), (-x_side, -y_side_end),
                         (-x_back_end, -y_back), (x_back_end, -y_back)])
     walls = (_Span.SIDE_WALL, _Span.CORNER_WALL, _Span.BACK_WALL, _Span.CORNER_WALL) * 2
+    floor_radius = {_Span.SIDE_WALL: dimensions.side_floor_curve_radius,
+                    _Span.CORNER_WALL: dimensions.side_floor_curve_radius,
+                    _Span.BACK_WALL: dimensions.back_floor_curve_radius}
     directions = np.roll(corners, -1, axis=0) - corners
     directions /= np.linalg.norm(directions, axis=1, keepdims=True)
     radius = dimensions.wall_joint_radius
     tangents = [radius * math.tan(_turn(directions[k - 1], directions[k]) / 2) for k in range(8)]
-    points, inward, spans = [], [], []
+    points, inward, radii, spans = [], [], [], []
     for k, wall in enumerate(walls):
         joint_points, joint_inward = _rounded_joint(
             corners[k], directions[k - 1], directions[k], tangents[k], dimensions)
         points += joint_points
         inward += joint_inward
+        # Through a joint, the floor curve goes from one wall's radius to the next wall's.
+        radii += np.linspace(floor_radius[walls[k - 1]], floor_radius[wall],
+                             len(joint_points), endpoint=False).tolist()
         spans += [_Span.JOINT] * len(joint_points)
         run_points = _straight_run(corners[k] + tangents[k] * directions[k],
                                    corners[(k + 1) % 8] - tangents[(k + 1) % 8] * directions[k],
                                    wall, dimensions)
         points += run_points
         inward += [_left_normal(directions[k])] * len(run_points)
+        radii += [_back_floor_curve_radius(point[0], dimensions) if wall is _Span.BACK_WALL
+                  else floor_radius[wall] for point in run_points]
         spans += [wall] * len(run_points)
-    return _Footprint(np.array(points), np.array(inward), tuple(spans))
+    return _Footprint(np.array(points), np.array(inward), np.array(radii), tuple(spans))
 
 
 def _rounded_joint(corner: np.ndarray, incoming: np.ndarray, outgoing: np.ndarray,
@@ -234,42 +357,52 @@ def _rounded_joint(corner: np.ndarray, incoming: np.ndarray, outgoing: np.ndarra
     return points, inward
 
 
+def _goal_mouth_xs(dimensions: SoccarArenaDimensions) -> list[float]:
+    """The ``x`` of the back wall's points across a goal's mouth, from post to post: the
+    outside of each post's bevel, and each end of the crossbar's straight part."""
+    post, flat = dimensions.goal_mouth_half_width, dimensions.goal_flat_half_width
+    return [-post, *_subdivided([-flat, flat], dimensions.longest_edge), post]
+
+
 def _straight_run(start: np.ndarray, end: np.ndarray, wall: _Span,
                   dimensions: SoccarArenaDimensions) -> list:
     """Points along a wall from ``start`` towards ``end``, without ``end`` itself.
 
-    A back wall gets a point at each goal post, so that the goal mouth starts and ends on one.
+    A back wall gets the points of its goal's mouth, and closer points where its floor curve
+    narrows toward the goal.
     """
     length = float(np.linalg.norm(end - start))
     direction = (end - start) / length
-    breaks = {0.0, length}
-    if wall is _Span.BACK_WALL:
-        for post_x in (dimensions.goal_half_width, -dimensions.goal_half_width):
-            breaks.add(float((post_x - start[0]) / direction[0]))
-    distances = _subdivided(sorted(breaks), dimensions.longest_edge)[:-1]
-    return [start + s * direction for s in distances]
+    if wall is not _Span.BACK_WALL:
+        distances = _subdivided([0.0, length], dimensions.longest_edge)[:-1]
+        return [start + s * direction for s in distances]
+    narrowing = _subdivided([dimensions.back_floor_curve_narrows_to_x,
+                             dimensions.back_floor_curve_narrows_from_x],
+                            dimensions.longest_edge / 4)
+    mouth = _goal_mouth_xs(dimensions)
+    towards_positive_x = direction[0] > 0
+    xs = [-x for x in reversed(narrowing)] + mouth + narrowing
+    if not towards_positive_x:
+        xs.reverse()
+    xs = _subdivided([float(start[0]), xs[0]], dimensions.longest_edge)[:-1] + xs
+    xs += _subdivided([xs[-1], float(end[0])], dimensions.longest_edge)[1:-1]
+    return [np.array([x, start[1]]) for x in xs]
 
 
-def _profile(dimensions: SoccarArenaDimensions) -> list[_ProfilePoint]:
-    """A wall's cross-section from the floor to the ceiling: floor curve, wall, ceiling curve."""
-    floor_radius, ceiling_radius = dimensions.floor_curve_radius, dimensions.ceiling_curve_radius
-    wall_top = dimensions.ceiling_z - ceiling_radius
-    if not floor_radius < dimensions.goal_height < wall_top:
-        raise ValueError("the goal's crossbar must be on the upright part of the back wall")
-    segments = dimensions.segments_per_quarter_circle
-    points = []
-    for j in range(segments):
-        angle = (math.pi / 2) * j / segments
-        points.append(_ProfilePoint(floor_radius * (1 - math.sin(angle)),
-                                    floor_radius * (1 - math.cos(angle)), _Band.FLOOR_CURVE))
-    heights = _subdivided([floor_radius, dimensions.goal_height, wall_top],
-                          dimensions.longest_edge)
-    points += [_ProfilePoint(0.0, z, _Band.WALL) for z in heights[:-1]]
-    for j in range(segments):
-        angle = (math.pi / 2) * j / segments
-        points.append(_ProfilePoint(ceiling_radius * (1 - math.cos(angle)),
-                                    wall_top + ceiling_radius * math.sin(angle),
-                                    _Band.CEILING_CURVE))
+def _profile(floor_curve_radius: float, dimensions: SoccarArenaDimensions) -> list[_ProfilePoint]:
+    """A wall's cross-section from the floor to the ceiling: a floor curve of
+    ``floor_curve_radius``, the wall, the ceiling curve. Every wall's has as many points."""
+    ceiling_radius, wall_top = dimensions.ceiling_curve_radius, dimensions.wall_top
+    angles = _quarter_angles(dimensions)[:-1]
+    points = [_ProfilePoint(floor_curve_radius * (1 - math.sin(angle)),
+                            floor_curve_radius * (1 - math.cos(angle)), _Band.FLOOR_CURVE)
+              for angle in angles]
+    heights = _subdivided([dimensions.side_floor_curve_radius, dimensions.goal_side_top,
+                           dimensions.goal_mouth_height, wall_top], dimensions.longest_edge)
+    points += [_ProfilePoint(0.0, z, _Band.WALL) for z in [floor_curve_radius, *heights[1:-1]]]
+    points += [_ProfilePoint(ceiling_radius * (1 - math.cos(angle)),
+                             wall_top + ceiling_radius * math.sin(angle), _Band.CEILING_CURVE)
+               for angle in angles]
     points.append(_ProfilePoint(ceiling_radius, dimensions.ceiling_z, None))
     return points
 
@@ -281,99 +414,207 @@ def _wall_point(footprint: _Footprint, station: int, point: _ProfilePoint) -> np
 
 
 def _band_facing(lower: _ProfilePoint, upper: _ProfilePoint, inward: np.ndarray,
-                 dimensions: SoccarArenaDimensions) -> np.ndarray:
+                 floor_curve_radius: float, dimensions: SoccarArenaDimensions) -> np.ndarray:
     """Which way a band of the profile faces: into the field, towards its curve's centre."""
     inset, height = (lower.inset + upper.inset) / 2, (lower.height + upper.height) / 2
     if lower.band is _Band.FLOOR_CURVE:
-        radius = dimensions.floor_curve_radius
-        return np.array([*(inward * (radius - inset)), radius - height])
+        return np.array([*(inward * (floor_curve_radius - inset)), floor_curve_radius - height])
     if lower.band is _Band.CEILING_CURVE:
         radius = dimensions.ceiling_curve_radius
-        return np.array([*(inward * (radius - inset)),
-                         dimensions.ceiling_z - radius - height])
+        return np.array([*(inward * (radius - inset)), dimensions.wall_top - height])
     return np.array([*inward, 0.0])
 
 
-def _is_goal_mouth(footprint: _Footprint, station: int, dimensions: SoccarArenaDimensions) -> bool:
-    """Whether the span from footprint point ``station`` to the next is a goal's mouth."""
-    following = (station + 1) % len(footprint.points)
-    return (footprint.spans[station] is _Span.BACK_WALL
-            and abs(footprint.points[station][0]) <= dimensions.goal_half_width + _TOLERANCE
-            and abs(footprint.points[following][0]) <= dimensions.goal_half_width + _TOLERANCE)
-
-
 def _add_walls_and_curves(builder: _MeshBuilder, footprint: _Footprint,
-                          profile: list[_ProfilePoint], dimensions: SoccarArenaDimensions) -> None:
-    """The profile swept around the footprint, less the side walls' planes and the goal mouths."""
+                          dimensions: SoccarArenaDimensions) -> None:
+    """Each wall's profile swept around the footprint, less the side walls' planes and the goal
+    mouths: under the crossbar, between the posts, and inside the round top corners."""
     count = len(footprint.points)
+    post, flat = dimensions.goal_mouth_half_width, dimensions.goal_flat_half_width
+    side_top, mouth_top = dimensions.goal_side_top, dimensions.goal_mouth_height
+    profiles = [_profile(radius, dimensions) for radius in footprint.floor_curve_radii]
     for station in range(count):
         following = (station + 1) % count
         inward = footprint.inward[station] + footprint.inward[following]
         inward /= np.linalg.norm(inward)
-        is_goal_mouth = _is_goal_mouth(footprint, station, dimensions)
-        for lower, upper in zip(profile, profile[1:]):
+        radius = (footprint.floor_curve_radii[station]
+                  + footprint.floor_curve_radii[following]) / 2
+        farthest_x = max(abs(footprint.points[station][0]), abs(footprint.points[following][0]))
+        is_back_wall = footprint.spans[station] is _Span.BACK_WALL
+        is_under_crossbar = is_back_wall and farthest_x <= flat + _TOLERANCE
+        is_top_corner = (is_back_wall and not is_under_crossbar
+                         and farthest_x <= post + _TOLERANCE)
+        bands = zip(profiles[station][:-1], profiles[station][1:],
+                    profiles[following][:-1], profiles[following][1:], strict=True)
+        for lower, upper, following_lower, following_upper in bands:
             if footprint.spans[station] is _Span.SIDE_WALL and lower.band is _Band.WALL:
                 continue
-            if is_goal_mouth and upper.height <= dimensions.goal_height + _TOLERANCE:
+            if is_under_crossbar and upper.height <= mouth_top + _TOLERANCE:
+                continue
+            if is_top_corner and upper.height <= side_top + _TOLERANCE:
+                continue
+            if is_top_corner and upper.height <= mouth_top + _TOLERANCE:
+                _add_top_corner(builder, footprint.points[station][1],
+                                math.copysign(1.0, footprint.points[station][0]),
+                                np.array([*inward, 0.0]), dimensions)
                 continue
             builder.add_quad(_wall_point(footprint, station, lower),
-                             _wall_point(footprint, following, lower),
-                             _wall_point(footprint, following, upper),
+                             _wall_point(footprint, following, following_lower),
+                             _wall_point(footprint, following, following_upper),
                              _wall_point(footprint, station, upper),
-                             _band_facing(lower, upper, inward, dimensions))
+                             _band_facing(lower, upper, inward, radius, dimensions))
 
 
-def _add_ceiling(builder: _MeshBuilder, footprint: _Footprint,
-                 dimensions: SoccarArenaDimensions) -> None:
-    """The flat ceiling inside the top of the ceiling curve: rings that shrink to its centre."""
-    height, down = dimensions.ceiling_z, np.array([0.0, 0.0, -1.0])
-    ring = footprint.points + dimensions.ceiling_curve_radius * footprint.inward
-    rings = math.ceil(float(np.linalg.norm(ring, axis=1).max()) / dimensions.longest_edge)
-    count = len(ring)
-    outer = ring
-    for k in range(1, rings):
-        inner = ring * (1 - k / rings)
-        for i in range(count):
-            following = (i + 1) % count
-            builder.add_quad([*outer[i], height], [*outer[following], height],
-                             [*inner[following], height], [*inner[i], height], down)
-        outer = inner
-    for i in range(count):
-        builder.add_triangle([0.0, 0.0, height], [*outer[i], height],
-                             [*outer[(i + 1) % count], height], down)
+def _add_top_corner(builder: _MeshBuilder, wall_y: float, x_side: float, facing: np.ndarray,
+                    dimensions: SoccarArenaDimensions) -> None:
+    """The piece of back wall outside a round top corner of a goal's mouth: between the corner's
+    arc, the line up from the post and the line out from the crossbar."""
+    radius = dimensions.goal_rounding_radius + dimensions.goal_edge_bevel
+    outer = [x_side * dimensions.goal_mouth_half_width, wall_y, dimensions.goal_mouth_height]
+    arc = [[x_side * (dimensions.goal_flat_half_width + radius * math.sin(angle)), wall_y,
+            dimensions.goal_side_top + radius * math.cos(angle)]
+           for angle in _quarter_angles(dimensions)]
+    for a, b in zip(arc, arc[1:]):
+        builder.add_triangle(outer, a, b, facing)
 
 
-def _add_goal(builder: _MeshBuilder, footprint: _Footprint, profile: list[_ProfilePoint],
-              dimensions: SoccarArenaDimensions, side: float) -> None:
-    """The goal behind the back wall at ``side * back_wall_y``: roof, sides, back, and the caps
-    that close the floor curve where the goal mouth cuts it."""
-    post, crossbar = dimensions.goal_half_width, dimensions.goal_height
-    mouth_y, back_y = side * dimensions.back_wall_y, side * dimensions.goal_back_y
-    mouth_xs = sorted({round(float(x), _WELD_DECIMALS) for x, y in footprint.points
-                       if abs(y - mouth_y) < _TOLERANCE and abs(x) <= post + _TOLERANCE})
-    heights = [0.0] + [p.height for p in profile
-                       if p.band is _Band.WALL and p.height <= crossbar + _TOLERANCE]
-    depths = _subdivided([mouth_y, back_y], dimensions.longest_edge)
-    down, toward_field = np.array([0.0, 0.0, -1.0]), np.array([0.0, -side, 0.0])
-    for x0, x1 in zip(mouth_xs, mouth_xs[1:]):
-        for y0, y1 in zip(depths, depths[1:]):
-            builder.add_quad([x0, y0, crossbar], [x1, y0, crossbar], [x1, y1, crossbar],
-                             [x0, y1, crossbar], down)
-        for z0, z1 in zip(heights, heights[1:]):
-            builder.add_quad([x0, back_y, z0], [x1, back_y, z0], [x1, back_y, z1],
-                             [x0, back_y, z1], toward_field)
-    floor_curve = [p for p in profile if p.band is _Band.FLOOR_CURVE]
-    floor_curve.append(next(p for p in profile if p.band is _Band.WALL))
-    for post_x in (post, -post):
-        toward_middle = np.array([-math.copysign(1.0, post_x), 0.0, 0.0])
-        for y0, y1 in zip(depths, depths[1:]):
-            for z0, z1 in zip(heights, heights[1:]):
-                builder.add_quad([post_x, y0, z0], [post_x, y1, z0], [post_x, y1, z1],
-                                 [post_x, y0, z1], toward_middle)
-        foot = [post_x, mouth_y, 0.0]
-        for p, q in zip(floor_curve, floor_curve[1:]):
-            builder.add_triangle(foot, [post_x, mouth_y - side * p.inset, p.height],
-                                 [post_x, mouth_y - side * q.inset, q.height], toward_middle)
+def _goal_profile(dimensions: SoccarArenaDimensions) -> tuple[np.ndarray, np.ndarray]:
+    """A goal's cross-section along its depth, from the foot of its mouth along the floor, up
+    the curve at its back and along the roof to the crossbar.
+
+    :return: its points, ``(n, 2)``: how deep behind the back wall's face, and how high; and
+        for each point the offset, ``(n, 2)``, that moves it one UU into the goal when the
+        whole cross-section shrinks by one UU.
+    """
+    d = dimensions
+    depth = d.goal_back_y - d.back_wall_y
+    center = np.array([depth - d.goal_back_radius, d.goal_back_center_z])
+    roof_end = np.array([d.goal_roof_flat_depth, d.goal_height])
+    # The roof's slope leaves the back's curve where it is tangent to it.
+    to_center = center - roof_end
+    distance = float(np.linalg.norm(to_center))
+    top_angle = (math.atan2(to_center[1], to_center[0])
+                 + math.asin(d.goal_back_radius / distance) + math.pi / 2)
+    quarter = d.segments_per_quarter_circle
+    upper = max(1, math.ceil(quarter * top_angle / (math.pi / 2)))
+    angles = [*np.linspace(-math.pi / 2, 0.0, quarter + 1),
+              *np.linspace(0.0, top_angle, upper + 1)[1:]]
+    arc = [center + d.goal_back_radius * np.array([math.cos(a), math.sin(a)]) for a in angles]
+
+    def run(start, end) -> list[np.ndarray]:
+        pieces = max(1, math.ceil(float(np.linalg.norm(end - start)) / d.longest_edge
+                                  - _TOLERANCE))
+        return [start + (end - start) * i / pieces for i in range(pieces)]
+
+    floor_start = np.array([d.goal_edge_bevel, 0.0])
+    floor_rise = np.array([d.goal_floor_flat_depth, 0.0])
+    roof_start = np.array([d.goal_edge_bevel, d.goal_height])
+    points = np.array([*run(floor_start, floor_rise), *run(floor_rise, arc[0]), *arc[:-1],
+                       *run(arc[-1], roof_end), *run(roof_end, roof_start), roof_start])
+    directions = np.diff(points, axis=0)
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    normals = np.stack([-directions[:, 1], directions[:, 0]], axis=1)
+    before, after = np.vstack([normals[:1], normals]), np.vstack([normals, normals[-1:]])
+    offsets = (before + after) / (1 + np.einsum("ij,ij->i", before, after))[:, None]
+    return points, offsets
+
+
+def _add_goal(builder: _MeshBuilder, footprint: _Footprint, dimensions: SoccarArenaDimensions,
+              side: float) -> None:
+    """The goal behind the back wall at ``side * back_wall_y``.
+
+    Its floor, back and roof are one cross-section (:func:`_goal_profile`) carried across its
+    width; toward each side that cross-section shrinks around a quarter circle into the flat
+    side wall, which rounds every inside corner. The posts' and the crossbar's edge is cut off
+    by one flat face, and the back wall's floor curve turns around the foot of each post into
+    the goal.
+    """
+    d = dimensions
+    rounding, bevel = d.goal_rounding_radius, d.goal_edge_bevel
+    flat, half_width = d.goal_flat_half_width, d.goal_half_width
+    mouth_y = side * d.back_wall_y
+    angles = _quarter_angles(d)
+    sines, cosines = np.sin(angles), np.cos(angles)
+    profile, offsets = _goal_profile(d)
+
+    def world(x, depth, z) -> np.ndarray:
+        """Points ``x`` across, ``depth`` behind the back wall's face and ``z`` high."""
+        x, depth, z = np.broadcast_arrays(x, depth, z)
+        return np.stack([x, mouth_y + side * depth, z], axis=-1).astype(np.float64)
+
+    def middles(grid: np.ndarray) -> np.ndarray:
+        """The middle of each quad of ``grid``."""
+        return (grid[:-1, :-1] + grid[1:, :-1] + grid[1:, 1:] + grid[:-1, 1:]) / 4
+
+    inside = world(0.0, (d.goal_back_y - d.back_wall_y) / 2, d.goal_height / 2)
+
+    # Floor, back and roof, across the flat part of the width. The floor's flat part is
+    # RocketSim's own floor plane.
+    xs = np.array([x for x in _goal_mouth_xs(d) if abs(x) <= flat + _TOLERANCE])
+    rises = np.flatnonzero((profile[:-1, 1] > 0) | (profile[1:, 1] > 0))
+    middle = world(xs[:, None], profile[None, rises[0]:, 0], profile[None, rises[0]:, 1])
+    builder.add_grid(middle, inside - middles(middle))
+
+    for x_side in (1.0, -1.0):
+        # The cross-section shrinking around a quarter circle, from the flat part to the side.
+        shrunk = profile[:, None, :] + rounding * (1 - cosines)[None, :, None] * offsets[:, None]
+        sweep = world(x_side * (flat + rounding * sines)[None, :], shrunk[..., 0], shrunk[..., 1])
+        builder.add_grid(sweep, inside - middles(sweep))
+
+        # The flat side wall, inside the shrunk cross-section, from its mouth edge inward.
+        post_heights = [p.height for p in _profile(rounding, d)
+                        if p.band is _Band.WALL and p.height <= d.goal_side_top + _TOLERANCE]
+        mouth_edge = [world(x_side * half_width, bevel, z) for z in reversed(post_heights[1:-1])]
+        ring = np.array([*sweep[:, -1], *mouth_edge])
+        toward_middle = np.array([-x_side, 0.0, 0.0])
+        rings = math.ceil(float(np.ptp(ring, axis=0).max()) / 2 / d.longest_edge)
+        center = (ring.min(axis=0) + ring.max(axis=0)) / 2
+        outer = ring
+        for k in range(1, rings):
+            inner = center + (ring - center) * (1 - k / rings)
+            for i in range(len(ring)):
+                builder.add_quad(outer[i - 1], outer[i], inner[i], inner[i - 1], toward_middle)
+            outer = inner
+        for i in range(len(ring)):
+            builder.add_triangle(center, outer[i - 1], outer[i], toward_middle)
+
+        # The post's bevel, and under it the back wall's floor curve turning around the post's
+        # foot: rings around the bevel's inner corner, of fewer pieces as they narrow, since a
+        # ball deep in a finely rounded edge is pushed off it sideways.
+        axis_x = x_side * d.goal_mouth_half_width
+        rings = []
+        for point in _profile(rounding, d):
+            if point.band is _Band.CEILING_CURVE or point.height > d.goal_side_top + _TOLERANCE:
+                break
+            reach = bevel + point.inset
+            pieces = min(d.segments_per_quarter_circle // 2,
+                         2 ** math.ceil(math.log2(reach / bevel) - _TOLERANCE))
+            turn = np.linspace(0.0, math.pi / 2, pieces + 1)
+            rings.append(world(axis_x - x_side * reach * np.sin(turn),
+                               bevel - reach * np.cos(turn), point.height))
+
+        def away_from_post(middle: np.ndarray) -> np.ndarray:
+            return middle - world(axis_x, bevel, middle[2]) + np.array([0.0, 0.0, rounding])
+
+        for lower, upper in zip(rings, rings[1:]):
+            builder.add_strip(lower, upper, away_from_post)
+
+        # The round top corner of the mouth: the crossbar's bevel, carried around it.
+        corner_x = x_side * (flat + rounding * sines)
+        corner_z = d.goal_height - rounding * (1 - cosines)
+        outward = np.stack([x_side * sines, cosines], axis=1)
+        tube = world(corner_x, bevel, corner_z)
+        wall = world(corner_x + bevel * outward[:, 0], 0.0, corner_z + bevel * outward[:, 1])
+        solid = world(corner_x + bevel * outward[:, 0], bevel, corner_z + bevel * outward[:, 1])
+        top_corner = np.stack([tube, wall], axis=1)
+        builder.add_grid(top_corner, middles(top_corner)
+                         - ((solid[:-1] + solid[1:]) / 2)[:, None, :])
+
+    # The crossbar's bevel, across the flat part of the width.
+    crossbar = np.stack([world(xs, bevel, d.goal_height), world(xs, 0.0, d.goal_mouth_height)],
+                        axis=1)
+    solid = world(xs, bevel, d.goal_mouth_height)
+    builder.add_grid(crossbar, middles(crossbar) - ((solid[:-1] + solid[1:]) / 2)[:, None, :])
 
 
 def write_collision_mesh_file(mesh: TriangleMesh, path: Path) -> None:

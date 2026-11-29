@@ -33,14 +33,16 @@ def _edge_uses(mesh: TriangleMesh) -> tuple[collections.Counter, collections.Cou
 
 
 def test_the_mesh_meets_rocketsims_planes_without_gaps(arena):
-    """Every open edge lies on the floor or a side wall, which RocketSim adds as planes."""
+    """Every open edge lies on the floor, the ceiling or a side wall, which RocketSim adds as
+    planes."""
     undirected, directed = _edge_uses(arena)
     assert max(undirected.values()) == 2
     vertices = arena.vertices
     for a, b in (edge for edge, uses in undirected.items() if uses == 1):
         on_floor = vertices[a][2] == 0 and vertices[b][2] == 0
+        on_ceiling = vertices[a][2] == vertices[b][2] == DIMENSIONS.ceiling_z
         on_side_wall = abs(vertices[a][0]) == abs(vertices[b][0]) == DIMENSIONS.side_wall_x
-        assert on_floor or on_side_wall, (vertices[a], vertices[b])
+        assert on_floor or on_ceiling or on_side_wall, (vertices[a], vertices[b])
     assert max(directed.values()) == 1, "two neighbouring triangles are wound opposite ways"
 
 
@@ -48,11 +50,13 @@ def test_every_triangle_faces_the_playable_volume(arena):
     corners = arena.vertices[arena.triangles]
     centroids = corners.mean(axis=1)
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    assert (np.linalg.norm(normals, axis=1) > 1e-6).all(), "a triangle has no area"
+    # A goal's triangles, and those of its posts and crossbar, face the middle of its mouth.
     in_goal = np.abs(centroids[:, 1]) > DIMENSIONS.back_wall_y
     inside = np.where(in_goal[:, None],
                       np.stack([np.zeros(len(centroids)),
-                                np.sign(centroids[:, 1]) * 5560.0,
-                                np.full(len(centroids), 320.0)], axis=1),
+                                np.sign(centroids[:, 1]) * DIMENSIONS.back_wall_y,
+                                np.full(len(centroids), DIMENSIONS.goal_height / 2)], axis=1),
                       np.array([0.0, 0.0, 1000.0]))
     assert (np.einsum("ij,ij->i", normals, inside - centroids) > 0).all()
 
