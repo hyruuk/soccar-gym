@@ -70,9 +70,9 @@ def test_the_ball_ahead_is_at_the_centre_of_the_screen(renderer):
     rows, columns = np.nonzero(_ball_coloured(_around(changed, HEIGHT // 2, WIDTH // 2), frame))
     where = f"{len(columns)} pixels changed, rows {rows.min()}-{rows.max()}, columns {columns.min()}-{columns.max()}"
     assert len(columns) > 50, where
-    # The middle of the ball's extent: its pixels' median leans toward its lit side.
-    column, row = (columns.min() + columns.max()) / 2, (rows.min() + rows.max()) / 2
-    assert abs(column - WIDTH / 2) < 2 and abs(row - HEIGHT / 2) < 2, where
+    # The median, which a stray patch of a virtual machine's does not move; it leans a pixel
+    # or two toward the ball's lit side, where more of its pixels stand out from what is behind.
+    assert abs(np.median(columns) - WIDTH / 2) < 3 and abs(np.median(rows) - HEIGHT / 2) < 3, where
 
 
 def test_the_screens_right_is_the_cars_right(renderer):
