@@ -118,14 +118,17 @@ def test_a_demolished_car_stays_out_until_respawned_at_a_spot(spot):
     assert _demolish_orange(arena) == [(ORANGE,)]
 
 
-def test_every_car_is_an_octane_unless_given_another_body():
-    assert set(SoccarArena(team_size=3).car_bodies.values()) == {CarBody.OCTANE}
+def test_up_to_three_a_team_every_car_has_a_body_of_its_own_and_blues_first_an_octane():
+    arena = SoccarArena(team_size=3)
+    assert set(arena.car_bodies.values()) == set(CarBody)
+    assert arena.car_bodies[BLUE] is CarBody.OCTANE
+    assert list(SoccarArena().car_bodies.values()) == [CarBody.OCTANE, CarBody.DOMINUS]
 
 
 @pytest.mark.parametrize("body", CarBody)
 def test_a_car_given_a_body_has_rocket_leagues_hitbox_for_it(body):
     arena = SoccarArena(car_bodies={ORANGE: body})
-    assert arena.car_bodies == {BLUE: CarBody.OCTANE, ORANGE: body}
+    assert arena.car_bodies[ORANGE] is body
     config = arena._rocketsim_cars[ORANGE].get_config()
     expected = rs.CarConfig(getattr(rs.CarConfig, body.name))
     assert config.hitbox_size.as_tuple() == expected.hitbox_size.as_tuple()

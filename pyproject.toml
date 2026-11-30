@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soccar-gym"
-version = "0.6.1"
+version = "0.7.0"
 description = "Rocket League-style soccar as a Gymnasium env, on RocketSim physics and a homemade arena."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,11 +29,13 @@ soccar-server = "soccar_gym.lan.server:main"
 Repository = "https://github.com/hyruuk/soccar-gym"
 
 [tool.setuptools]
-packages = ["soccar_gym", "soccar_gym.lan"]
+packages = ["soccar_gym", "soccar_gym.lan", "soccar_gym.bots", "soccar_gym.bots.beast",
+            "soccar_gym.bots.beast.behaviours", "soccar_gym.bots.beast.controllers",
+            "soccar_gym.bots.beast.maneuvers", "soccar_gym.bots.beast.utility"]
 
 [tool.setuptools.package-data]
 soccar_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
-                 "fonts/*.ttf", "fonts/OFL.txt"]
+                 "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md"]
 
 [dependency-groups]
 dev = ["pytest", "ruff"]
@@ -43,6 +45,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
+# Beast from the East is another project's code, kept as it is.
+extend-exclude = ["soccar_gym/bots/beast"]
 
 [tool.ruff.lint]
 # ruff's default set, written out so a machine with a ruff config of its own checks the same rules.

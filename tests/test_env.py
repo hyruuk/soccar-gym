@@ -136,12 +136,12 @@ def test_a_team_match_against_the_bots_ends_and_its_rewards_add_up_to_the_score(
 
 def test_car_bodies_are_the_ones_named_the_others_the_default_and_logged():
     env = SoccarEnv(team_size=2, car_bodies={"blue1": "plank", "orange2": "merc"})
-    assert env.provenance()["car_bodies"] == {"blue1": "plank", "blue2": "octane",
-                                              "orange1": "octane", "orange2": "merc"}
+    assert env.provenance()["car_bodies"] == {"blue1": "plank", "blue2": "breakout",
+                                              "orange1": "dominus", "orange2": "merc"}
     env.reset(seed=3)
     bodies = env.unwrapped._simulation.car_bodies
-    assert [body.value for body in bodies.values()] == ["plank", "octane", "octane", "merc"]
-    assert SoccarEnv().provenance()["car_bodies"] == {"blue1": "octane", "orange1": "octane"}
+    assert [body.value for body in bodies.values()] == ["plank", "breakout", "dominus", "merc"]
+    assert SoccarEnv().provenance()["car_bodies"] == {"blue1": "octane", "orange1": "dominus"}
 
 
 @pytest.mark.parametrize("car_bodies, problem", [
@@ -161,7 +161,7 @@ def test_a_match_plays_differently_with_another_body():
             observation, *_ = env.step(press(Button.THROTTLE, Button.BOOST, Button.STICK_LEFT))
         return observation
 
-    assert np.array_equal(played("octane"), played("octane"))
+    assert np.array_equal(played("merc"), played("merc"))
     assert not np.array_equal(played("merc"), played("octane"))
 
 

@@ -15,6 +15,7 @@ import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
 from .boost_pads import BOOST_PADS
+from .bots import BOT_NAMES, DEFAULT_BOT
 from .camera import CameraSettings
 from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, ControllerSettings, InputMode, Pad,
                        buttons_from_action, controls_from_pad, pad_from_analog, pad_from_buttons)
@@ -67,6 +68,19 @@ def sample_fields(team_size: int) -> tuple[str, ...]:
                                      for name in _CAR_SAMPLE_FIELDS))
 
 
+def _bots(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, str]:
+    """The bot of every car but the agent's, from the ones ``chosen`` by the cars' names."""
+    cars = {car.name: car for car in match_cars(team_size) if car != PLAYER}
+    chosen = dict(chosen or {})
+    for name, bot in chosen.items():
+        if name not in cars:
+            raise ValueError(f"bots: {name!r} is not a car a bot drives in this match, "
+                             f"{list(cars)}")
+        if bot not in BOT_NAMES:
+            raise ValueError(f"bots: {name}'s bot {bot!r} is not one of {list(BOT_NAMES)}")
+    return {car: chosen.get(name, DEFAULT_BOT) for name, car in cars.items()}
+
+
 def _car_bodies(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, CarBody]:
     """Every car's body, from the ones ``chosen`` by the cars' names and the bodies' names."""
     cars = {car.name: car for car in match_cars(team_size)}
@@ -99,7 +113,9 @@ class SoccarEnv(gymnasium.Env):
     each kickoff, a clock that starts at the first touch, a pause after each goal, play to the
     ball's landing at 0:00, overtime on a tie, and demolished cars back after 3 s. The kickoff
     and respawn spots are drawn from the env's own random generator, seeded by ``reset``; the
-    same seed and the same actions give the same match.
+    same seed and the same actions give the same 1v1. A 2v2 or a 3v3 does not always replay:
+    RocketSim steps its cars in the order it holds them in memory, which differs from one
+    process to the next, and the match can go another way from the first time cars touch.
 
     **LAN play**: given a ``server``, the env is instead one player's seat, ``seat``, in a match
     that a match server plays for the players on a local network (:mod:`soccar_gym.lan`), with
@@ -150,9 +166,13 @@ class SoccarEnv(gymnasium.Env):
     :param car_bodies: the body of a car, by the car's name, such as ``{"blue1": "dominus",
         "orange1": "merc"}``: ``"octane"``, ``"dominus"``, ``"plank"``, ``"breakout"``,
         ``"hybrid"`` or ``"merc"``, each with Rocket League's hitbox and wheels for it. A car
-        left out is an Octane. A match of Octanes replays exactly; a match with another body
-        does not always (:data:`~soccar_gym.match.DEFAULT_CAR_BODY`). A LAN match plays with
-        Octanes.
+        left out keeps its default (:data:`~soccar_gym.match.DEFAULT_CAR_BODIES`): the
+        agent's is an Octane, and up to 3v3 every car has a body of its own. A LAN match plays
+        with the defaults.
+    :param bots: the bot that drives a car, by the car's name, such as ``{"orange1":
+        "beast"}`` (:mod:`soccar_gym.bots`): ``"chaser"``, the scripted one, which drives
+        every car left out, or ``"beast"``, Beast from the East, a stronger bot of the RLBot
+        community. The agent's car has none. In a LAN match the chaser drives every bot's car.
     :param server: for a LAN match, its server: ``"auto"`` to find the one on the network, or
         ``"HOST"`` or ``"HOST:PORT"``; None, the default, plays on this computer against bots.
     :param seat: in a LAN match, the player's car, such as ``"orange1"``.
@@ -168,7 +188,8 @@ class SoccarEnv(gymnasium.Env):
                  render_height: int = 576, camera: Mapping[str, float] | None = None,
                  input_mode: str = "digital",
                  controller: Mapping[str, float] | None = None,
-                 car_bodies: Mapping[str, str] | None = None, server: str | None = None,
+                 car_bodies: Mapping[str, str] | None = None,
+                 bots: Mapping[str, str] | None = None, server: str | None = None,
                  seat: str | None = None, seats: Sequence[str] | None = None) -> None:
         if (isinstance(match_seconds, bool) or not isinstance(match_seconds, (int, float))
                 or round(match_seconds * TICKS_PER_SECOND) < 1):
@@ -188,7 +209,10 @@ class SoccarEnv(gymnasium.Env):
         setup = _lan_setup(server, seat, seats, team_size, match_seconds, ticks_per_step)
         self._car_bodies = _car_bodies(car_bodies, team_size)
         if setup is not None and car_bodies:
-            raise ValueError("car_bodies: a LAN match plays with Octanes")
+            raise ValueError("car_bodies: a LAN match plays with the default bodies")
+        self._bots = _bots(bots, team_size)
+        if setup is not None and bots:
+            raise ValueError("bots: in a LAN match the chaser drives every bot's car")
         self.render_mode = render_mode
         self.metadata = {**self.metadata, "render_fps": TICKS_PER_SECOND / ticks_per_step}
         self._match_ticks = round(match_seconds * TICKS_PER_SECOND)
@@ -244,7 +268,7 @@ class SoccarEnv(gymnasium.Env):
         from .simulation import MatchSimulation
         self._simulation = MatchSimulation(self._team_size, self._match_ticks,
                                            self._ticks_per_step, (PLAYER,), self.np_random,
-                                           self._car_bodies)
+                                           self._car_bodies, self._bots)
         self._snapshot = self._simulation.snapshot()
         self._view.start(self._snapshot)
         return self._observation(), self._info()
@@ -342,6 +366,7 @@ class SoccarEnv(gymnasium.Env):
             "collision_meshes": dict(self._collision_meshes),
             "team_size": self._team_size,
             "car_bodies": {car.name: body.value for car, body in self._car_bodies.items()},
+            "bots": {car.name: name for car, name in self._bots.items()},
             "ticks_per_second": TICKS_PER_SECOND,
             "ticks_per_step": self._ticks_per_step,
             "gl_renderer": self._view.gl_renderer,

@@ -39,7 +39,8 @@ class SoccarView:
     :param frame_size: the frames' width and height in pixels, or None to draw none.
     :param pad_spots: each boost pad's position and whether it is big, in RocketSim's order;
         needed only to draw.
-    :param car_bodies: the body each car is drawn with; a car left out, as an Octane.
+    :param car_bodies: the body each car is drawn with; a car left out, with its default one
+        (:data:`~soccar_gym.match.DEFAULT_CAR_BODIES`).
     :raises RuntimeError: frames are asked for, and no OpenGL 3.3 context opens.
     """
 

@@ -448,7 +448,7 @@ wheels = [
 
 [[package]]
 name = "soccar-gym"
-version = "0.6.1"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "gymnasium" },

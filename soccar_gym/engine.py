@@ -104,9 +104,8 @@ class SoccarArena:
     either; whoever drives it picks the spots.
 
     :param team_size: cars a team, at most one per kickoff spot.
-    :param car_bodies: the body of each car that is not an Octane
-        (:func:`~soccar_gym.match.match_car_bodies`). A match with another body does not
-        always replay (:data:`~soccar_gym.match.DEFAULT_CAR_BODY`).
+    :param car_bodies: the body of each car that does not keep its default one
+        (:func:`~soccar_gym.match.match_car_bodies`).
     :raises ValueError: ``team_size`` is not a whole number from 1 to the kickoff spots, or a
         body is chosen for a car the match does not have.
     :ivar cars: its cars, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
@@ -132,6 +131,7 @@ class SoccarArena:
                                      ROCKETSIM_CAR_CONFIGS[self.car_bodies[car]])
             for car in self.cars}
         self._pads = self._arena.get_boost_pads()
+        self._ball_predictor: RocketSim.BallPredictor | None = None
         self._demolished = dict.fromkeys(self.cars, False)
 
     @property
@@ -146,6 +146,19 @@ class SoccarArena:
     def pads_active(self) -> tuple[bool, ...]:
         """For each boost pad, in RocketSim's order, whether it can be picked up."""
         return tuple(pad.get_state().is_active for pad in self._pads)
+
+    def pad_cooldowns(self) -> tuple[float, ...]:
+        """For each boost pad, in RocketSim's order, the seconds until it can be picked up."""
+        return tuple(pad.get_state().cooldown for pad in self._pads)
+
+    def predict_ball(self, count: int, ticks_apart: int) -> list[RocketSim.BallState]:
+        """The ball's ``count`` coming states, ``ticks_apart`` ticks apart, with nothing but
+        the arena in its way: no car touches it."""
+        if self._ball_predictor is None:
+            self._ball_predictor = RocketSim.BallPredictor(RocketSim.GameMode.SOCCAR,
+                                                           tick_rate=TICKS_PER_SECOND)
+        return self._ball_predictor.get_ball_prediction(self._arena.ball.get_state(), 0,
+                                                        count, ticks_apart)
 
     def pad_spots(self) -> tuple[tuple[tuple[float, float, float], bool], ...]:
         """Each boost pad's position (uu) and whether it is big, in RocketSim's order."""

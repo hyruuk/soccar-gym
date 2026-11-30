@@ -4,7 +4,9 @@ controls they give, and bots (:mod:`soccar_gym.bot`) drive every other car.
 A client is whoever gives a car its controls each step: the agent of
 :class:`~soccar_gym.env.SoccarEnv`, or a player over the network. The match follows
 :mod:`soccar_gym.match`'s rules; its kickoff and respawn spots are drawn from the random
-generator it is given, so the same generator state and the same controls play the same match.
+generator it is given, so the same generator state and the same controls play the same 1v1.
+With more than two cars they do not always: RocketSim steps its cars in the order it holds
+them in memory, which differs from one process to the next and shows when cars touch.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
-from .bot import GOAL_LINE_Y, CarReading, StuckWatch, team_controls
+from .bots import DEFAULT_BOT, BotView, make_driver
 from .controls import NO_CONTROLS, Controls
 from .engine import KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT, SoccarArena, load_rocketsim
 from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, CarBody, Match, Phase, Team,
@@ -43,16 +45,21 @@ class MatchSimulation:
     :param ticks_per_step: physics ticks a step.
     :param client_cars: the cars clients drive; bots drive the others.
     :param rng: where the kickoff and respawn spots are drawn from.
-    :param car_bodies: the body of each car that is not an Octane
+    :param car_bodies: the body of each car that does not keep its default one
         (:func:`~soccar_gym.match.match_car_bodies`).
-    :raises ValueError: a client car, or a car given a body, is not one of the match's.
+    :param bots: the bot of each car that the scripted chaser does not drive
+        (:data:`~soccar_gym.bots.BOT_NAMES`); a client's car has none.
+    :raises ValueError: a client car, or a car given a body or a bot, is not one of the
+        match's; a client's car is given a bot; or a bot is not one this package has.
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     :ivar car_bodies: each car's body.
+    :ivar bots: the name of the bot of each car no client drives.
     """
 
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,
                  client_cars: Iterable[Car], rng: np.random.Generator,
-                 car_bodies: Mapping[Car, CarBody] | None = None) -> None:
+                 car_bodies: Mapping[Car, CarBody] | None = None,
+                 bots: Mapping[Car, str] | None = None) -> None:
         self._team_size = team_size
         self._ticks_per_step = ticks_per_step
         self._rng = rng
@@ -66,8 +73,15 @@ class MatchSimulation:
         self._match = Match(match_ticks)
         self._arena.place_for_kickoff(self._kickoff_spots())
         self._applied = dict.fromkeys(self.cars, NO_CONTROLS)
-        self._stuck_watches = {car: StuckWatch() for car in self.cars
-                               if car not in self._client_cars}
+        bots = dict(bots or {})
+        if not set(bots) <= set(self.cars) - self._client_cars:
+            raise ValueError(f"bots for {sorted(car.name for car in bots)}: cars of this match "
+                             f"that no client drives")
+        self.bots = {car: bots.get(car, DEFAULT_BOT) for car in self.cars
+                     if car not in self._client_cars}
+        self._drivers = {car: make_driver(name, car, self.cars)
+                         for car, name in self.bots.items()}
+        self._pad_spots = self._arena.pad_spots()
         self._step = 0
         self._clear_step_events()
 
@@ -84,7 +98,8 @@ class MatchSimulation:
         if car not in self._client_cars:
             raise ValueError(f"{car.name}: no client drives it")
         self._client_cars -= {car}
-        self._stuck_watches[car] = StuckWatch()
+        self.bots[car] = DEFAULT_BOT
+        self._drivers[car] = make_driver(DEFAULT_BOT, car, self.cars)
 
     def step(self, client_controls: Mapping[Car, Controls]) -> None:
         """Play one step: its ticks, each car obeying its controls whenever the match lets it.
@@ -139,32 +154,16 @@ class MatchSimulation:
             tuple(cars), self._arena.pads_active())
 
     def _bot_controls(self) -> dict[Car, Controls]:
-        """Each bot's controls for the next step; the client cars count among their teams'."""
-        ball = np.array(self._arena.ball.pos.as_tuple())
-        seconds = self._ticks_per_step / TICKS_PER_SECOND
-        controls: dict[Car, Controls] = {}
-        for team in TEAMS:
-            cars = [car for car in self.cars if car.team is team]
-            readings = [self._reading(car) for car in cars]
-            attacked_goal_y = GOAL_LINE_Y if team is Team.BLUE else -GOAL_LINE_Y
-            wanted = team_controls(readings, ball, attacked_goal_y)
-            for car, reading, car_wanted in zip(cars, readings, wanted, strict=True):
-                if car in self._client_cars:
-                    continue
-                if not self._match.takes_controls(car):
-                    self._stuck_watches[car] = StuckWatch()
-                    controls[car] = car_wanted
-                    continue
-                controls[car] = self._stuck_watches[car].controls(car_wanted, reading, seconds)
-        return controls
-
-    def _reading(self, car: Car) -> CarReading:
-        """``car`` as a bot reads it."""
-        state = self._arena.car(car)
-        axes = state.rot_mat
-        return CarReading(np.array(state.pos.as_tuple()), np.array(state.vel.as_tuple()),
-                          np.array(axes.forward.as_tuple()), np.array(axes.right.as_tuple()),
-                          np.array(axes.up.as_tuple()), state.is_demoed)
+        """Each bot's controls for the next step, from the match as it is now."""
+        if not self._drivers:
+            return {}
+        view = BotView(
+            self.cars, {car: self._arena.car(car) for car in self.cars}, self._arena.ball,
+            self._arena.pads_active(), self._arena.pad_cooldowns(), self._pad_spots,
+            self._match.state(), {car: self._match.takes_controls(car) for car in self.cars},
+            self._step * self._ticks_per_step, TICKS_PER_SECOND, self._ticks_per_step,
+            self._arena.predict_ball)
+        return {car: driver.controls(view) for car, driver in self._drivers.items()}
 
     def _kickoff_spots(self) -> list[int]:
         """A different kickoff spot for each car of a team, drawn at random."""
