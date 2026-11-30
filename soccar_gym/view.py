@@ -10,7 +10,7 @@ banner, and with no snapshot to show, a frame shows a notice alone.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -18,7 +18,7 @@ import numpy as np
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, collision_mesh_files, read_collision_mesh_file
 from .camera import CameraSettings, advance_rig, camera_view, start_rig
 from .hud import Hud, HudPainter, hud_for
-from .match import Car
+from .match import Car, CarBody, match_car_bodies
 from .renderer import CarPose, Renderer, Scene
 from .snapshot import Snapshot
 
@@ -39,13 +39,17 @@ class SoccarView:
     :param frame_size: the frames' width and height in pixels, or None to draw none.
     :param pad_spots: each boost pad's position and whether it is big, in RocketSim's order;
         needed only to draw.
+    :param car_bodies: the body each car is drawn with; a car left out, with its default one
+        (:data:`~soccar_gym.match.DEFAULT_CAR_BODIES`).
     :raises RuntimeError: frames are asked for, and no OpenGL 3.3 context opens.
     """
 
     def __init__(self, car: Car, camera_settings: CameraSettings,
                  frame_size: tuple[int, int] | None = None,
-                 pad_spots: Sequence[tuple[tuple[float, float, float], bool]] = ()) -> None:
+                 pad_spots: Sequence[tuple[tuple[float, float, float], bool]] = (),
+                 car_bodies: Mapping[Car, CarBody] | None = None) -> None:
         self.car = car
+        self._car_bodies = dict(car_bodies or {})
         self._camera_settings = camera_settings
         self._renderer: Renderer | None = None
         self._snapshot: Snapshot | None = None
@@ -146,10 +150,12 @@ class SoccarView:
     def _scene(self) -> Scene:
         snapshot = self._snapshot
         ball = snapshot.ball_in_play
+        bodies = match_car_bodies(len(snapshot.cars) // 2, self._car_bodies)
         cars = tuple(CarPose(car.car.team, tuple(car.position.tolist()),
                              tuple(car.forward.tolist()), tuple(car.right.tolist()),
                              tuple(car.up.tolist()), visible=not car.is_demolished,
-                             boosting=car.controls.boost and car.boost > 0)
+                             boosting=car.controls.boost and car.boost > 0,
+                             body=bodies[car.car])
                      for car in snapshot.cars)
         camera = camera_view(self._rig, snapshot.car(self.car).position, ball,
                              self._camera_settings)

@@ -17,8 +17,8 @@ from soccar_gym.camera import Camera
 from soccar_gym.controls import BUTTON_COUNT
 from soccar_gym.engine import SoccarArena
 from soccar_gym.env import SoccarEnv
-from soccar_gym.match import Team
-from soccar_gym.renderer import CarPose, Renderer, Scene
+from soccar_gym.match import CarBody, Team
+from soccar_gym.renderer import CAR_SHAPES, CarPose, Renderer, Scene
 
 WIDTH, HEIGHT = 320, 180
 NO_PADS = (False,) * 34  # soccar's boost pads, none up
@@ -94,6 +94,36 @@ def test_cars_are_drawn_in_their_team_color_unless_demolished(renderer):
     assert blue_pixels.sum() > 300
     assert blue[2] > blue[0] + 40 and orange[0] > orange[2] + 40
     assert not drawn(Team.BLUE, visible=False)[0].any()
+
+
+@pytest.mark.parametrize("body", CarBody)
+def test_a_bodys_shape_is_rocketsims_hitbox_and_wheels_and_where_it_rests(body):
+    import RocketSim as rs
+
+    from soccar_gym.engine import new_soccar_arena
+    config, shape = rs.CarConfig(getattr(rs.CarConfig, body.name)), CAR_SHAPES[body]
+    assert shape.hitbox_size == pytest.approx(config.hitbox_size.as_tuple(), abs=0.01)
+    assert shape.hitbox_offset == pytest.approx(config.hitbox_pos_offset.as_tuple(), abs=0.01)
+    for drawn, wheels in ((shape.front_wheels, config.front_wheels),
+                          (shape.back_wheels, config.back_wheels)):
+        assert drawn == pytest.approx((wheels.connection_point_offset.x, wheels.wheel_radius),
+                                      abs=0.01)
+    arena = new_soccar_arena()
+    car = arena.add_car(rs.Team.BLUE, getattr(rs.CarConfig, body.name))
+    car.set_state(rs.CarState(pos=rs.Vec(0, 0, 30)))
+    arena.step(480)
+    assert shape.rest_z == pytest.approx(car.get_state().pos.z, abs=0.05)
+
+
+def test_each_body_is_drawn_in_its_own_shape(renderer):
+    def drawn(body):
+        car = CarPose(Team.BLUE, (0.0, -1100.0, 17.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
+                      (0.0, 0.0, 1.0), body=body)
+        return _drawn(renderer, cars=(car,))[1]
+
+    frames = [drawn(body) for body in CarBody]
+    for index, frame in enumerate(frames):
+        assert all((frame != other).any() for other in frames[index + 1:])
 
 
 def test_a_scene_with_other_boost_pads_is_refused(renderer):

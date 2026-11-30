@@ -134,6 +134,37 @@ def test_a_team_match_against_the_bots_ends_and_its_rewards_add_up_to_the_score(
     assert total == info["blue_score"] - info["orange_score"]
 
 
+def test_car_bodies_are_the_ones_named_the_others_the_default_and_logged():
+    env = SoccarEnv(team_size=2, car_bodies={"blue1": "plank", "orange2": "octane"})
+    assert env.provenance()["car_bodies"] == {"blue1": "plank", "blue2": "breakout",
+                                              "orange1": "dominus", "orange2": "octane"}
+    env.reset(seed=3)
+    bodies = env.unwrapped._simulation.car_bodies
+    assert [body.value for body in bodies.values()] == ["plank", "breakout", "dominus", "octane"]
+    assert SoccarEnv().provenance()["car_bodies"] == {"blue1": "octane", "orange1": "dominus"}
+
+
+@pytest.mark.parametrize("car_bodies, problem", [
+    ({"blue2": "merc"}, "not a car of this match"),
+    ({"blue1": "batmobile"}, "not one of"),
+])
+def test_a_car_body_that_is_not_one_is_refused(car_bodies, problem):
+    with pytest.raises(ValueError, match=problem):
+        SoccarEnv(car_bodies=car_bodies)
+
+
+def test_a_match_with_chosen_bodies_replays_and_differs_from_another_bodys():
+    def played(body):
+        env = SoccarEnv(match_seconds=20, car_bodies={"blue1": body})
+        observation, _ = env.reset(seed=5)
+        for step in range(COUNTDOWN_TICKS // 2 + 120):
+            observation, *_ = env.step(press(Button.THROTTLE, Button.BOOST, Button.STICK_LEFT))
+        return observation
+
+    assert np.array_equal(played("merc"), played("merc"))
+    assert not np.array_equal(played("merc"), played("octane"))
+
+
 def test_provenance_names_the_versions_and_the_meshes():
     provenance = SoccarEnv().provenance()
     assert provenance["collision_meshes"] == read_manifest(HOMEMADE_ARENA_FOLDER / MANIFEST_FILE_NAME)

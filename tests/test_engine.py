@@ -9,7 +9,7 @@ import RocketSim as rs
 from soccar_gym.controls import Controls
 from soccar_gym.engine import (BALL_PARKING_POSITION, KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT,
                                   SoccarArena)
-from soccar_gym.match import Car, Team
+from soccar_gym.match import Car, CarBody, Team, match_cars
 
 BLUE, ORANGE = Car(Team.BLUE, 1), Car(Team.ORANGE, 1)
 FULL_SPEED = Controls(throttle=1, boost=True)
@@ -116,3 +116,44 @@ def test_a_demolished_car_stays_out_until_respawned_at_a_spot(spot):
     assert not car.is_demoed and car.wheels_with_contact == (True,) * 4
     assert (car.pos.x, car.pos.y) == pytest.approx((-x, -y), abs=5)
     assert _demolish_orange(arena) == [(ORANGE,)]
+
+
+def test_up_to_three_a_team_every_car_has_a_body_of_its_own_and_blues_first_an_octane():
+    arena = SoccarArena(team_size=3)
+    assert set(arena.car_bodies.values()) == set(CarBody)
+    assert arena.car_bodies[BLUE] is CarBody.OCTANE
+    assert list(SoccarArena().car_bodies.values()) == [CarBody.OCTANE, CarBody.DOMINUS]
+
+
+@pytest.mark.parametrize("body", CarBody)
+def test_a_car_given_a_body_has_rocket_leagues_hitbox_for_it(body):
+    arena = SoccarArena(car_bodies={ORANGE: body})
+    assert arena.car_bodies == {BLUE: CarBody.OCTANE, ORANGE: body}
+    config = arena._rocketsim_cars[ORANGE].get_config()
+    expected = rs.CarConfig(getattr(rs.CarConfig, body.name))
+    assert config.hitbox_size.as_tuple() == expected.hitbox_size.as_tuple()
+    assert (config.back_wheels.wheel_radius, config.front_wheels.wheel_radius) == (
+        expected.back_wheels.wheel_radius, expected.front_wheels.wheel_radius)
+
+
+def test_bodies_change_how_cars_drive():
+    """From the same kickoff and the same controls, a Merc is not where an Octane is."""
+    def after_a_second(body):
+        arena = SoccarArena(car_bodies={BLUE: body})
+        arena.place_for_kickoff([0])
+        arena.set_controls(BLUE, Controls(throttle=1, steer=1, boost=True))
+        _ticks(arena, 120)
+        return arena.car(BLUE).pos.as_tuple()
+
+    assert after_a_second(CarBody.OCTANE) == after_a_second(CarBody.OCTANE)
+    assert after_a_second(CarBody.MERC) != after_a_second(CarBody.OCTANE)
+
+
+@pytest.mark.parametrize("car_bodies", [{Car(Team.BLUE, 2): CarBody.MERC}, {BLUE: "merc"}])
+def test_a_body_for_a_car_the_match_does_not_have_or_that_is_no_body_is_refused(car_bodies):
+    with pytest.raises(ValueError, match="car bodies"):
+        SoccarArena(car_bodies=car_bodies)
+
+
+def test_every_car_of_the_largest_match_has_a_body():
+    assert len(SoccarArena(KICKOFF_SPOT_COUNT).car_bodies) == len(match_cars(KICKOFF_SPOT_COUNT))

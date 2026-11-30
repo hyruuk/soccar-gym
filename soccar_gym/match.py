@@ -54,6 +54,44 @@ class Car:
         return f"{self.team.value}{self.number}"
 
 
+class CarBody(Enum):
+    """A car's body: one of Rocket League's six, each with its own hitbox and wheels."""
+
+    OCTANE = "octane"
+    DOMINUS = "dominus"
+    PLANK = "plank"
+    BREAKOUT = "breakout"
+    HYBRID = "hybrid"
+    MERC = "merc"
+
+
+#: The body of each team's car number 1, 2, 3... unless a match says otherwise, the same in
+#: every match: up to 3v3, six cars have the six bodies.
+DEFAULT_CAR_BODIES = {
+    Team.BLUE: (CarBody.OCTANE, CarBody.BREAKOUT, CarBody.HYBRID,
+                CarBody.DOMINUS, CarBody.PLANK, CarBody.MERC),
+    Team.ORANGE: (CarBody.DOMINUS, CarBody.PLANK, CarBody.MERC,
+                  CarBody.OCTANE, CarBody.BREAKOUT, CarBody.HYBRID)}
+
+
+def match_car_bodies(team_size: int,
+                     chosen: Mapping[Car, CarBody] | None = None) -> dict[Car, CarBody]:
+    """The body of every car of a match of ``team_size`` cars a team: the ones ``chosen``, and
+    for the others :data:`DEFAULT_CAR_BODIES`.
+
+    :raises ValueError: a chosen car is not one of the match's, or its body is not a
+        :class:`CarBody`.
+    """
+    cars = match_cars(team_size)
+    chosen = dict(chosen or {})
+    unknown = [car for car in chosen if car not in cars]
+    if unknown or not all(isinstance(body, CarBody) for body in chosen.values()):
+        raise ValueError(f"car bodies {chosen!r}: a CarBody for cars of this match, "
+                         f"{[car.name for car in cars]}")
+    return {car: chosen.get(car, DEFAULT_CAR_BODIES[car.team][(car.number - 1) % len(CarBody)])
+            for car in cars}
+
+
 def match_cars(team_size: int) -> tuple[Car, ...]:
     """Every car of a match of ``team_size`` cars a team, in the order everything goes through
     them: blue's, then orange's, each team's by number."""

@@ -17,7 +17,8 @@ from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_mani
 from .bot import GOAL_LINE_Y, CarReading, StuckWatch, team_controls
 from .controls import NO_CONTROLS, Controls
 from .engine import KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT, SoccarArena, load_rocketsim
-from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, Match, Phase, Team, TickEvents)
+from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, CarBody, Match, Phase, Team,
+                    TickEvents)
 from .snapshot import BallSnapshot, CarSnapshot, Snapshot
 
 
@@ -42,17 +43,22 @@ class MatchSimulation:
     :param ticks_per_step: physics ticks a step.
     :param client_cars: the cars clients drive; bots drive the others.
     :param rng: where the kickoff and respawn spots are drawn from.
-    :raises ValueError: a client car is not one of the match's.
+    :param car_bodies: the body of each car that does not keep its default one
+        (:func:`~soccar_gym.match.match_car_bodies`).
+    :raises ValueError: a client car, or a car given a body, is not one of the match's.
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
+    :ivar car_bodies: each car's body.
     """
 
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,
-                 client_cars: Iterable[Car], rng: np.random.Generator) -> None:
+                 client_cars: Iterable[Car], rng: np.random.Generator,
+                 car_bodies: Mapping[Car, CarBody] | None = None) -> None:
         self._team_size = team_size
         self._ticks_per_step = ticks_per_step
         self._rng = rng
-        self._arena = SoccarArena(team_size)
+        self._arena = SoccarArena(team_size, car_bodies)
         self.cars = self._arena.cars
+        self.car_bodies = self._arena.car_bodies
         self._client_cars = frozenset(client_cars)
         if not self._client_cars <= set(self.cars):
             raise ValueError(f"client cars {sorted(car.name for car in self._client_cars)}: "

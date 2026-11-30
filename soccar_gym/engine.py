@@ -16,7 +16,8 @@ import RocketSim
 
 from .arena_geometry import collision_mesh_manifest, read_collision_mesh_file
 from .controls import Controls
-from .match import TICKS_PER_SECOND, Car, Team, TickEvents, match_cars
+from .match import (TICKS_PER_SECOND, Car, CarBody, Team, TickEvents, match_car_bodies,
+                    match_cars)
 
 #: The folder RocketSim was loaded from in this process, once it has been.
 _loaded_collision_meshes_folder: Path | None = None
@@ -33,6 +34,8 @@ BALL_ON_GROUND_MAXIMUM_Z = 98.0
 #: A demolished car's wait before RocketSim would respawn it, so long that it never does.
 _NEVER_SECONDS = 1e9
 _ROCKETSIM_TEAMS = {Team.BLUE: RocketSim.Team.BLUE, Team.ORANGE: RocketSim.Team.ORANGE}
+#: RocketSim's hitbox and wheels for each body.
+ROCKETSIM_CAR_CONFIGS = {body: getattr(RocketSim.CarConfig, body.name) for body in CarBody}
 
 
 def check_collision_meshes_folder(folder: Path, expected_manifest: Mapping[str, str]) -> None:
@@ -94,18 +97,23 @@ def new_soccar_arena(tick_rate: float = 120.0) -> RocketSim.Arena:
 
 
 class SoccarArena:
-    """A soccar arena: the ball and ``team_size`` Octanes a team, stepped a tick at a time.
+    """A soccar arena: the ball and ``team_size`` cars a team, stepped a tick at a time.
 
     The cars and the ball are only ever placed by setting their state. RocketSim's own kickoff
     and respawn draw from a clock-seeded random generator, so this arena never lets it run
     either; whoever drives it picks the spots.
 
     :param team_size: cars a team, at most one per kickoff spot.
-    :raises ValueError: ``team_size`` is not a whole number from 1 to the kickoff spots.
+    :param car_bodies: the body of each car that does not keep its default one
+        (:func:`~soccar_gym.match.match_car_bodies`).
+    :raises ValueError: ``team_size`` is not a whole number from 1 to the kickoff spots, or a
+        body is chosen for a car the match does not have.
     :ivar cars: its cars, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
+    :ivar car_bodies: each car's body.
     """
 
-    def __init__(self, team_size: int = 1) -> None:
+    def __init__(self, team_size: int = 1,
+                 car_bodies: Mapping[Car, CarBody] | None = None) -> None:
         if (isinstance(team_size, bool) or not isinstance(team_size, int)
                 or not 1 <= team_size <= KICKOFF_SPOT_COUNT):
             raise ValueError(f"team_size {team_size!r}: a whole number of cars a team, from 1 to "
@@ -117,8 +125,10 @@ class SoccarArena:
         self._spawn_boost = mutator.car_spawn_boost_amount
         self._goal_line_y = mutator.goal_base_threshold_y + mutator.ball_radius
         self.cars = match_cars(team_size)
+        self.car_bodies = match_car_bodies(team_size, car_bodies)
         self._rocketsim_cars = {
-            car: self._arena.add_car(_ROCKETSIM_TEAMS[car.team], RocketSim.CarConfig.OCTANE)
+            car: self._arena.add_car(_ROCKETSIM_TEAMS[car.team],
+                                     ROCKETSIM_CAR_CONFIGS[self.car_bodies[car]])
             for car in self.cars}
         self._pads = self._arena.get_boost_pads()
         self._demolished = dict.fromkeys(self.cars, False)

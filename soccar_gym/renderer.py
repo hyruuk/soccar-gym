@@ -21,7 +21,7 @@ import numpy as np
 
 from .arena_geometry import TriangleMesh
 from .camera import Camera
-from .match import Team
+from .match import CarBody, Team
 
 T = TypeVar("T")
 
@@ -97,6 +97,42 @@ class CarPose:
     up: tuple[float, float, float]
     visible: bool = True
     boosting: bool = False
+    body: CarBody = CarBody.OCTANE
+
+
+@dataclass(frozen=True)
+class CarShape:
+    """A body as it is drawn, in the car's own axes (x forward, y right, z up, the origin where
+    RocketSim puts the car's), in uu.
+
+    :ivar hitbox_size: the hitbox's length, width and height.
+    :ivar hitbox_offset: the hitbox's centre.
+    :ivar rest_z: how high the car's origin is when it rests on its wheels.
+    :ivar front_wheels, back_wheels: where the pair is along the car, and a wheel's radius.
+    """
+
+    hitbox_size: tuple[float, float, float]
+    hitbox_offset: tuple[float, float, float]
+    rest_z: float
+    front_wheels: tuple[float, float]
+    back_wheels: tuple[float, float]
+
+
+#: Each body's shape: RocketSim's hitbox and wheels, and the height RocketSim rests it at.
+CAR_SHAPES = {
+    CarBody.OCTANE: CarShape((120.51, 86.70, 38.66), (13.88, 0.0, 20.75), 17.03,
+                             (51.25, 12.5), (-33.75, 15.0)),
+    CarBody.DOMINUS: CarShape((130.43, 85.78, 33.80), (9.00, 0.0, 15.75), 17.08,
+                              (50.30, 12.0), (-34.75, 13.5)),
+    CarBody.PLANK: CarShape((131.32, 87.17, 31.89), (9.01, 0.0, 12.09), 18.67,
+                            (49.97, 12.5), (-35.43, 17.0)),
+    CarBody.BREAKOUT: CarShape((133.99, 83.02, 32.80), (12.50, 0.0, 11.75), 18.36,
+                               (51.50, 13.5), (-35.75, 15.0)),
+    CarBody.HYBRID: CarShape((129.52, 84.69, 36.66), (13.88, 0.0, 20.75), 17.03,
+                             (51.25, 12.5), (-34.00, 15.0)),
+    CarBody.MERC: CarShape((123.22, 79.21, 44.16), (11.38, 0.0, 21.50), 18.69,
+                           (51.25, 15.0), (-33.75, 15.0)),
+}
 
 
 @dataclass(frozen=True)
@@ -186,8 +222,11 @@ class Renderer:
             self._arena = self._vertex_array(_arena_vertices(arena_meshes))
             self._ball = self._vertex_array(_sphere(_BALL_RADIUS, BALL, 3, BALL_PANEL))
             self._ball_shadow = self._vertex_array(_cylinder(_BALL_RADIUS, 0.0, BALL_SHADOW))
-            self._cars = {team: self._vertex_array(_car(CAR[team])) for team in Team}
-            self._flames = {team: self._vertex_array(_flame(FLAME[team])) for team in Team}
+            self._cars = {(team, body): self._vertex_array(_car(CAR[team], CAR_SHAPES[body]))
+                          for team in Team for body in CarBody}
+            self._flames = {(team, body): self._vertex_array(_flame(FLAME[team],
+                                                                    CAR_SHAPES[body]))
+                            for team in Team for body in CarBody}
             self._pad_bases = {big: self._vertex_array(_cylinder(radius, 3.0, PAD_BASE))
                                for big, radius in ((True, 130.0), (False, 75.0))}
             self._pad_boosts = {True: self._vertex_array(_sphere(45.0, BOOST[True], 2)),
@@ -228,9 +267,9 @@ class Renderer:
             for car in scene.cars:
                 if car.visible:
                     model = _placement(car.position, car.forward, car.right, car.up)
-                    self._render(self._cars[car.team], model)
+                    self._render(self._cars[car.team, car.body], model)
                     if car.boosting:
-                        self._render(self._flames[car.team], model)
+                        self._render(self._flames[car.team, car.body], model)
             context.copy_framebuffer(self._resolved, self._framebuffer)
             context.finish()
             pixels = self._resolved.read(components=3, alignment=1)
@@ -375,20 +414,28 @@ def _box(center, size, color) -> np.ndarray:
     return np.concatenate(parts)
 
 
-def _car(color) -> np.ndarray:
-    """An Octane-sized car in its own axes: x forward, y right, z up, the origin where RocketSim
-    puts the car's. The body is the hitbox, reaching down over the wheels."""
-    wheels = [_box((x, side * y, z), (2 * radius, 16.0, 2 * radius), TIRES)
-              for x, y, z, radius in ((51.25, 36.0, -4.5, 12.5), (-33.75, 36.0, -2.0, 15.0))
-              for side in (-1.0, 1.0)]
-    return np.concatenate([_box((13.88, 0.0, 16.0), (120.5, 86.7, 48.0), color),
-                           _box((-8.0, 0.0, 46.0), (56.0, 66.0, 12.0), CAR_WINDOWS), *wheels])
+def _car(color, shape: CarShape) -> np.ndarray:
+    """A car of ``shape`` in its own axes. The body is the hitbox, reaching down over the
+    wheels, which stand on the ground when the car rests; the cabin sits on its back half."""
+    (length, width, height), (offset_x, _, offset_z) = shape.hitbox_size, shape.hitbox_offset
+    top = offset_z + height / 2
+    bottom = max(offset_z - height / 2 - 9.4, 4.0 - shape.rest_z)
+    wheels = [_box((x, side * (width / 2 - 7.0), radius - shape.rest_z),
+                   (2 * radius, 16.0, 2 * radius), TIRES)
+              for x, radius in (shape.front_wheels, shape.back_wheels) for side in (-1.0, 1.0)]
+    return np.concatenate([
+        _box((offset_x, 0.0, (top + bottom) / 2), (length, width, top - bottom), color),
+        _box((offset_x - 0.18 * length, 0.0, top + 6.0), (0.46 * length, width - 20.0, 12.0),
+             CAR_WINDOWS),
+        *wheels])
 
 
-def _flame(color, segments: int = 16) -> np.ndarray:
+def _flame(color, shape: CarShape, segments: int = 16) -> np.ndarray:
     """A boost flame in a car's own axes: a cone out of the back of the body, pointing back."""
     angles = np.linspace(0.0, 2 * math.pi, segments + 1)
-    radius, base_x, length, centre_z = 14.0, -46.0, 95.0, 22.0
+    radius, length = 14.0, 95.0
+    base_x = shape.hitbox_offset[0] - shape.hitbox_size[0] / 2
+    centre_z = shape.hitbox_offset[2]
     ring = np.stack([np.full_like(angles, base_x), radius * np.cos(angles),
                      centre_z + radius * np.sin(angles)], 1)
     tip = np.array([base_x - length, 0.0, centre_z])

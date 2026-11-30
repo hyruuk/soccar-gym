@@ -20,7 +20,8 @@ from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, ControllerSettings
                        buttons_from_action, controls_from_pad, pad_from_analog, pad_from_buttons)
 from .lan.client import ClientStatus, LanClient
 from .lan.protocol import TICKS_PER_STEP, ProtocolError, RoomStatus, ServerFrame, Setup
-from .match import TEAMS, TICKS_PER_SECOND, Car, Phase, Team, match_cars
+from .match import (TEAMS, TICKS_PER_SECOND, Car, CarBody, Phase, Team, match_car_bodies,
+                    match_cars)
 from .snapshot import Snapshot
 from .view import Notice, SoccarView
 
@@ -64,6 +65,20 @@ def sample_fields(team_size: int) -> tuple[str, ...]:
     team: the match's and the ball's, then each car's, after its name (``blue1_x``)."""
     return (*_MATCH_SAMPLE_FIELDS, *(f"{car.name}_{name}" for car in match_cars(team_size)
                                      for name in _CAR_SAMPLE_FIELDS))
+
+
+def _car_bodies(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, CarBody]:
+    """Every car's body, from the ones ``chosen`` by the cars' names and the bodies' names."""
+    cars = {car.name: car for car in match_cars(team_size)}
+    bodies = {body.value: body for body in CarBody}
+    chosen = dict(chosen or {})
+    for name, body in chosen.items():
+        if name not in cars:
+            raise ValueError(f"car_bodies: {name!r} is not a car of this match, {list(cars)}")
+        if body not in bodies:
+            raise ValueError(f"car_bodies: {name}'s body {body!r} is not one of {list(bodies)}")
+    return match_car_bodies(team_size, {cars[name]: bodies[body]
+                                        for name, body in chosen.items()})
 
 
 def _settings(kind, values: Mapping[str, float] | None, name: str):
@@ -132,6 +147,12 @@ class SoccarEnv(gymnasium.Env):
     :param input_mode: ``"digital"`` or ``"analog"``.
     :param controller: the player's controller settings, by the names of
         :class:`~soccar_gym.controls.ControllerSettings`; the ones left out keep theirs.
+    :param car_bodies: the body of a car, by the car's name, such as ``{"blue1": "dominus",
+        "orange1": "merc"}``: ``"octane"``, ``"dominus"``, ``"plank"``, ``"breakout"``,
+        ``"hybrid"`` or ``"merc"``, each with Rocket League's hitbox and wheels for it. A car
+        left out keeps its default (:data:`~soccar_gym.match.DEFAULT_CAR_BODIES`): the
+        agent's is an Octane, and up to 3v3 every car has a body of its own. A LAN match plays
+        with the defaults.
     :param server: for a LAN match, its server: ``"auto"`` to find the one on the network, or
         ``"HOST"`` or ``"HOST:PORT"``; None, the default, plays on this computer against bots.
     :param seat: in a LAN match, the player's car, such as ``"orange1"``.
@@ -146,7 +167,8 @@ class SoccarEnv(gymnasium.Env):
                  render_mode: str | None = None, render_width: int = 1024,
                  render_height: int = 576, camera: Mapping[str, float] | None = None,
                  input_mode: str = "digital",
-                 controller: Mapping[str, float] | None = None, server: str | None = None,
+                 controller: Mapping[str, float] | None = None,
+                 car_bodies: Mapping[str, str] | None = None, server: str | None = None,
                  seat: str | None = None, seats: Sequence[str] | None = None) -> None:
         if (isinstance(match_seconds, bool) or not isinstance(match_seconds, (int, float))
                 or round(match_seconds * TICKS_PER_SECOND) < 1):
@@ -164,6 +186,9 @@ class SoccarEnv(gymnasium.Env):
             if isinstance(size, bool) or not isinstance(size, int) or size < 1:
                 raise ValueError(f"{name} {size!r}: a positive whole number of pixels")
         setup = _lan_setup(server, seat, seats, team_size, match_seconds, ticks_per_step)
+        self._car_bodies = _car_bodies(car_bodies, team_size)
+        if setup is not None and car_bodies:
+            raise ValueError("car_bodies: a LAN match plays with the default bodies")
         self.render_mode = render_mode
         self.metadata = {**self.metadata, "render_fps": TICKS_PER_SECOND / ticks_per_step}
         self._match_ticks = round(match_seconds * TICKS_PER_SECOND)
@@ -203,7 +228,7 @@ class SoccarEnv(gymnasium.Env):
         self._controller_settings = _settings(ControllerSettings, controller, "controller")
         self._view = SoccarView(car, self._camera_settings,
                                 (render_width, render_height) if render_mode else None,
-                                BOOST_PADS)
+                                BOOST_PADS, self._car_bodies)
 
     def reset(self, *, seed: int | None = None,
               options: dict[str, Any] | None = None) -> tuple[np.ndarray, dict[str, Any]]:
@@ -218,7 +243,8 @@ class SoccarEnv(gymnasium.Env):
             return self._observation(), self._info()
         from .simulation import MatchSimulation
         self._simulation = MatchSimulation(self._team_size, self._match_ticks,
-                                           self._ticks_per_step, (PLAYER,), self.np_random)
+                                           self._ticks_per_step, (PLAYER,), self.np_random,
+                                           self._car_bodies)
         self._snapshot = self._simulation.snapshot()
         self._view.start(self._snapshot)
         return self._observation(), self._info()
@@ -315,6 +341,7 @@ class SoccarEnv(gymnasium.Env):
             "rocketsim_version": _version_of("rocketsim"),
             "collision_meshes": dict(self._collision_meshes),
             "team_size": self._team_size,
+            "car_bodies": {car.name: body.value for car, body in self._car_bodies.items()},
             "ticks_per_second": TICKS_PER_SECOND,
             "ticks_per_step": self._ticks_per_step,
             "gl_renderer": self._view.gl_renderer,
