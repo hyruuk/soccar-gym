@@ -112,7 +112,8 @@ def test_a_bodys_shape_is_rocketsims_hitbox_and_wheels_and_where_it_rests(body):
     car = arena.add_car(rs.Team.BLUE, getattr(rs.CarConfig, body.name))
     car.set_state(rs.CarState(pos=rs.Vec(0, 0, 30)))
     arena.step(480)
-    assert shape.rest_z == pytest.approx(car.get_state().pos.z, abs=0.05)
+    # Where a car settles differs a little between machines: a Merc 0.12 uu lower on arm64.
+    assert shape.rest_z == pytest.approx(car.get_state().pos.z, abs=0.2)
 
 
 def test_each_body_is_drawn_in_its_own_shape(renderer):

@@ -150,9 +150,9 @@ class SoccarEnv(gymnasium.Env):
     :param car_bodies: the body of a car, by the car's name, such as ``{"blue1": "dominus",
         "orange1": "merc"}``: ``"octane"``, ``"dominus"``, ``"plank"``, ``"breakout"``,
         ``"hybrid"`` or ``"merc"``, each with Rocket League's hitbox and wheels for it. A car
-        left out keeps its default (:data:`~soccar_gym.match.DEFAULT_CAR_BODIES`): the
-        agent's is an Octane, and up to 3v3 every car has a body of its own. A LAN match plays
-        with the defaults.
+        left out is an Octane. A match of Octanes replays exactly; a match with another body
+        does not always (:data:`~soccar_gym.match.DEFAULT_CAR_BODY`). A LAN match plays with
+        Octanes.
     :param server: for a LAN match, its server: ``"auto"`` to find the one on the network, or
         ``"HOST"`` or ``"HOST:PORT"``; None, the default, plays on this computer against bots.
     :param seat: in a LAN match, the player's car, such as ``"orange1"``.
@@ -188,7 +188,7 @@ class SoccarEnv(gymnasium.Env):
         setup = _lan_setup(server, seat, seats, team_size, match_seconds, ticks_per_step)
         self._car_bodies = _car_bodies(car_bodies, team_size)
         if setup is not None and car_bodies:
-            raise ValueError("car_bodies: a LAN match plays with the default bodies")
+            raise ValueError("car_bodies: a LAN match plays with Octanes")
         self.render_mode = render_mode
         self.metadata = {**self.metadata, "render_fps": TICKS_PER_SECOND / ticks_per_step}
         self._match_ticks = round(match_seconds * TICKS_PER_SECOND)

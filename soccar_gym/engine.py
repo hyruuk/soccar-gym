@@ -104,8 +104,9 @@ class SoccarArena:
     either; whoever drives it picks the spots.
 
     :param team_size: cars a team, at most one per kickoff spot.
-    :param car_bodies: the body of each car that does not keep its default one
-        (:func:`~soccar_gym.match.match_car_bodies`).
+    :param car_bodies: the body of each car that is not an Octane
+        (:func:`~soccar_gym.match.match_car_bodies`). A match with another body does not
+        always replay (:data:`~soccar_gym.match.DEFAULT_CAR_BODY`).
     :raises ValueError: ``team_size`` is not a whole number from 1 to the kickoff spots, or a
         body is chosen for a car the match does not have.
     :ivar cars: its cars, blue's then orange's (:func:`~soccar_gym.match.match_cars`).

@@ -65,19 +65,18 @@ class CarBody(Enum):
     MERC = "merc"
 
 
-#: The body of each team's car number 1, 2, 3... unless a match says otherwise, the same in
-#: every match: up to 3v3, six cars have the six bodies.
-DEFAULT_CAR_BODIES = {
-    Team.BLUE: (CarBody.OCTANE, CarBody.BREAKOUT, CarBody.HYBRID,
-                CarBody.DOMINUS, CarBody.PLANK, CarBody.MERC),
-    Team.ORANGE: (CarBody.DOMINUS, CarBody.PLANK, CarBody.MERC,
-                  CarBody.OCTANE, CarBody.BREAKOUT, CarBody.HYBRID)}
+#: A car's body unless a match says otherwise. A match of Octanes has replayed exactly in every
+#: fresh process tried. A match with another body does not always: in a 2v2 whose bots meet
+#: at the kickoff, about one fresh process in six ended a car-to-car collision a little
+#: differently, with four Mercs as with four bodies. RocketSim's result there follows how
+#: the process laid its memory out, which nothing here controls.
+DEFAULT_CAR_BODY = CarBody.OCTANE
 
 
 def match_car_bodies(team_size: int,
                      chosen: Mapping[Car, CarBody] | None = None) -> dict[Car, CarBody]:
     """The body of every car of a match of ``team_size`` cars a team: the ones ``chosen``, and
-    for the others :data:`DEFAULT_CAR_BODIES`.
+    for the others :data:`DEFAULT_CAR_BODY`.
 
     :raises ValueError: a chosen car is not one of the match's, or its body is not a
         :class:`CarBody`.
@@ -88,8 +87,7 @@ def match_car_bodies(team_size: int,
     if unknown or not all(isinstance(body, CarBody) for body in chosen.values()):
         raise ValueError(f"car bodies {chosen!r}: a CarBody for cars of this match, "
                          f"{[car.name for car in cars]}")
-    return {car: chosen.get(car, DEFAULT_CAR_BODIES[car.team][(car.number - 1) % len(CarBody)])
-            for car in cars}
+    return {car: chosen.get(car, DEFAULT_CAR_BODY) for car in cars}
 
 
 def match_cars(team_size: int) -> tuple[Car, ...]:

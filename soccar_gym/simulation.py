@@ -43,7 +43,7 @@ class MatchSimulation:
     :param ticks_per_step: physics ticks a step.
     :param client_cars: the cars clients drive; bots drive the others.
     :param rng: where the kickoff and respawn spots are drawn from.
-    :param car_bodies: the body of each car that does not keep its default one
+    :param car_bodies: the body of each car that is not an Octane
         (:func:`~soccar_gym.match.match_car_bodies`).
     :raises ValueError: a client car, or a car given a body, is not one of the match's.
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).

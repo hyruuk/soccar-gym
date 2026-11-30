@@ -118,11 +118,8 @@ def test_a_demolished_car_stays_out_until_respawned_at_a_spot(spot):
     assert _demolish_orange(arena) == [(ORANGE,)]
 
 
-def test_up_to_three_a_team_every_car_has_a_body_of_its_own_and_blues_first_an_octane():
-    arena = SoccarArena(team_size=3)
-    assert set(arena.car_bodies.values()) == set(CarBody)
-    assert arena.car_bodies[BLUE] is CarBody.OCTANE
-    assert list(SoccarArena().car_bodies.values()) == [CarBody.OCTANE, CarBody.DOMINUS]
+def test_every_car_is_an_octane_unless_given_another_body():
+    assert set(SoccarArena(team_size=3).car_bodies.values()) == {CarBody.OCTANE}
 
 
 @pytest.mark.parametrize("body", CarBody)
