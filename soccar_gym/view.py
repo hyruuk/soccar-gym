@@ -100,9 +100,9 @@ class SoccarView:
         none, the camera stays where it is."""
         if seconds > 0:
             car = snapshot.car(self.car)
-            self._rig = advance_rig(self._rig, car.position, car.forward, car.up,
-                                    car.is_on_ground, snapshot.ball_in_play, self._ball_cam,
-                                    seconds, self._camera_settings)
+            self._rig = advance_rig(self._rig, car.position, car.forward, car.is_on_ground,
+                                    snapshot.ball_in_play, self._ball_cam, seconds,
+                                    self._camera_settings)
         self._snapshot, self._notice, self._frame = snapshot, notice, None
 
     def contents(self) -> tuple[Scene, Hud] | Notice:

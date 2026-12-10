@@ -5,23 +5,46 @@ import math
 import numpy as np
 import pytest
 
-from soccar_gym.camera import (TRANSITION_SECONDS, CameraSettings, advance_rig, camera_view,
-                                  start_rig)
+from soccar_gym.camera import (FLOOR_CLEARANCE, TRANSITION_SECONDS, CameraSettings,
+                               advance_rig, camera_view, start_rig)
 
 SETTINGS = CameraSettings()
 STEP = 1 / 60
 CAR = np.array([0.0, -3000.0, 17.0])
 FACING_Y, FACING_X = np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
 UP = np.array([0.0, 0.0, 1.0])
+#: A car on the side wall at x = 4096, halfway up it.
+WALL_CAR = np.array([4079.0, 0.0, 1000.0])
 
 
-def follow(rig, seconds, car_forward=FACING_Y, car_up=UP, on_ground=True, ball=None,
-           ball_cam=False, car=CAR, settings=SETTINGS, speed=0.0):
+def follow(rig, seconds, car_forward=FACING_Y, on_ground=True, ball=None, ball_cam=False,
+           car=CAR, settings=SETTINGS, speed=0.0):
     for step in range(round(seconds / STEP)):
         position = car + FACING_Y * speed * STEP * (step + 1)
-        rig = advance_rig(rig, position, car_forward, car_up, on_ground, ball, ball_cam, STEP,
-                          settings)
+        rig = advance_rig(rig, position, car_forward, on_ground, ball, ball_cam, STEP, settings)
     return rig
+
+
+def on_screen(camera, point):
+    """Where ``point`` lands on a 16:9 screen, from -1 to 1 across it and up it; None behind
+    the camera."""
+    forward, up = np.array(camera.forward), np.array(camera.up)
+    offset = np.asarray(point) - np.array(camera.position)
+    depth = offset @ forward
+    if depth <= 0:
+        return None
+    half_width = depth * math.tan(math.radians(camera.field_of_view) / 2)
+    return offset @ np.cross(up, forward) / half_width, offset @ up / (half_width * 9 / 16)
+
+
+def in_sight(camera, point):
+    spot = on_screen(camera, point)
+    return spot is not None and abs(spot[0]) < 1 and abs(spot[1]) < 1
+
+
+def horizon_slope(camera):
+    """How much the screen's right rises: 0 when the arena stands upright on the screen."""
+    return np.cross(camera.up, camera.forward)[2]
 
 
 def test_car_cam_hangs_behind_and_above_the_car_looking_slightly_down():
@@ -34,6 +57,11 @@ def test_car_cam_hangs_behind_and_above_the_car_looking_slightly_down():
 def test_the_rig_turns_with_the_car():
     rig = follow(start_rig(CAR, FACING_Y, UP, ball_cam=False), 1.0, car_forward=FACING_X)
     assert rig.forward == pytest.approx(tuple(FACING_X), abs=1e-3)
+
+
+def test_the_rig_turns_round_to_a_heading_straight_behind_it():
+    rig = follow(start_rig(CAR, FACING_Y, UP, ball_cam=False), 1.0, car_forward=-FACING_Y)
+    assert rig.forward == pytest.approx(tuple(-FACING_Y), abs=1e-3)
 
 
 def test_ball_cam_turns_the_rig_to_the_ball_and_back_in_a_quarter_second():
@@ -63,14 +91,75 @@ def test_a_ball_out_of_play_leaves_ball_cam_on_the_car():
         start_rig(CAR, FACING_Y, UP, ball_cam=False), CAR, None, SETTINGS)
 
 
-def test_on_a_wall_the_rig_stands_on_the_wall_and_in_the_air_it_rights_itself():
-    wall_up, wall_forward = np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])
-    rig = follow(start_rig(CAR, FACING_Y, UP, ball_cam=False), 1.0, car_forward=wall_forward,
-                 car_up=wall_up)
-    assert rig.up == pytest.approx(tuple(wall_up), abs=0.01)
-    assert rig.forward == pytest.approx(tuple(wall_forward), abs=0.01)
-    rig = follow(rig, 4.0, car_forward=FACING_Y, car_up=wall_up, on_ground=False)
-    assert rig.up == pytest.approx(tuple(UP), abs=0.01)
+def test_along_a_wall_car_cam_shows_the_arena_upright_and_the_car_on_its_side():
+    rig = follow(start_rig(WALL_CAR, FACING_X, UP, ball_cam=False), 1.0, car=WALL_CAR)
+    camera = camera_view(rig, WALL_CAR, None, SETTINGS)
+    assert camera.position == pytest.approx(tuple(WALL_CAR + (0, -270, 100)), abs=0.01)
+    assert camera.up[2] > 0.99 and horizon_slope(camera) == pytest.approx(0, abs=1e-9)
+
+
+def test_up_a_wall_car_cam_looks_up_it_from_under_the_car_and_in_the_air_it_levels():
+    rig = follow(start_rig(WALL_CAR, FACING_X, UP, ball_cam=False), 1.0, car=WALL_CAR,
+                 car_forward=UP)
+    camera = camera_view(rig, WALL_CAR, None, SETTINGS)
+    # The rig keeps the heading it came to the wall with: a nose straight up has none.
+    assert rig.forward == pytest.approx(tuple(FACING_X))
+    assert camera.position == pytest.approx(tuple(WALL_CAR + (-100, 0, -270)), abs=1)
+    assert math.degrees(math.asin(camera.forward[2])) == pytest.approx(90 + SETTINGS.angle, abs=0.1)
+    assert horizon_slope(camera) == pytest.approx(0, abs=1e-9)
+    rig = follow(rig, 4.0, car=WALL_CAR, car_forward=UP, on_ground=False)
+    assert rig.pitch == pytest.approx(0, abs=0.01)
+
+
+@pytest.mark.parametrize("ball", [(0.0, 0.0, 93.0), (0.0, 0.0, 1900.0), (3900.0, 2500.0, 1000.0),
+                                  (3900.0, 300.0, 1900.0), (3000.0, -2000.0, 93.0)],
+                         ids=["centre", "high", "along", "above", "behind"])
+def test_on_a_wall_ball_cam_shows_the_arena_upright_with_the_car_and_the_ball_in_sight(ball):
+    ball = np.array(ball)
+    rig = follow(start_rig(WALL_CAR, FACING_X, UP, ball_cam=True), 1.0, car=WALL_CAR, ball=ball,
+                 ball_cam=True)
+    camera = camera_view(rig, WALL_CAR, ball, SETTINGS)
+    assert camera.up[2] > 0 and horizon_slope(camera) == pytest.approx(0, abs=1e-9)
+    assert in_sight(camera, WALL_CAR) and in_sight(camera, ball)
+    assert abs(on_screen(camera, ball)[0]) < 0.01
+
+
+def test_ball_cam_looks_down_at_a_ball_under_a_car_in_the_air():
+    car, ball = np.array([0.0, -2000.0, 900.0]), np.array([0.0, -1200.0, 93.0])
+    rig = follow(start_rig(car, FACING_Y, UP, ball_cam=True), 1.0, car=car, on_ground=False,
+                 ball=ball, ball_cam=True)
+    camera = camera_view(rig, car, ball, SETTINGS)
+    assert camera.position[2] > car[2] + 200 and camera.forward[2] < -0.6
+    assert in_sight(camera, car) and in_sight(camera, ball)
+
+
+def test_only_the_floor_stops_the_camera_swinging_under_the_car():
+    rig = start_rig(CAR, FACING_Y, UP, ball_cam=True)
+    for height in range(0, 3000, 100):
+        camera = camera_view(rig, CAR, CAR + (0, 600, height), SETTINGS)
+        assert camera.position[2] >= FLOOR_CLEARANCE - 1e-9
+    high = np.array([0.0, -3000.0, 1000.0])
+    camera = camera_view(start_rig(high, FACING_Y, UP, ball_cam=True), high, high + (0, 1, 800),
+                         SETTINGS)
+    assert camera.position[2] < high[2] - 250
+    assert math.degrees(math.asin(camera.forward[2])) == pytest.approx(90 + SETTINGS.angle, abs=0.1)
+
+
+def test_the_camera_never_rolls_and_never_turns_the_arena_upside_down():
+    random = np.random.default_rng(0)
+    for _ in range(300):
+        car = random.uniform((-4000, -5000, 17), (4000, 5000, 2030))
+        ball = random.uniform((-4000, -5000, 93), (4000, 5000, 1950))
+        ball_cam, on_ground = bool(random.integers(2)), bool(random.integers(2))
+        rig = start_rig(car, FACING_Y, UP, ball_cam)
+        for _ in range(int(random.integers(1, 40))):
+            forward = random.normal(size=3)
+            rig = advance_rig(rig, car, forward / np.linalg.norm(forward), on_ground, ball,
+                              ball_cam, STEP, SETTINGS)
+        camera = camera_view(rig, car, ball, SETTINGS)
+        assert horizon_slope(camera) == pytest.approx(0, abs=1e-9)
+        assert camera.up[2] >= -1e-9 and camera.position[2] >= FLOOR_CLEARANCE - 1e-9
+        assert np.dot(camera.forward, camera.up) == pytest.approx(0, abs=1e-9)
 
 
 def _distance_behind(stiffness):
@@ -91,7 +180,7 @@ def test_a_placed_car_takes_the_camera_with_it():
     settings = CameraSettings(stiffness=0.0)
     rig = start_rig(CAR, FACING_Y, UP, ball_cam=False)
     kickoff = np.array([2048.0, -2560.0, 17.0])
-    rig = advance_rig(rig, kickoff, FACING_Y, UP, True, None, False, STEP, settings)
+    rig = advance_rig(rig, kickoff, FACING_Y, True, None, False, STEP, settings)
     assert rig.anchor == pytest.approx(tuple(kickoff))
 
 

@@ -1,10 +1,13 @@
 """The camera behind the agent's car: Rocket League's car cam and ball cam.
 
-The camera hangs behind the car and above it, on a rig that follows the car's heading and the
-surface it drives on: on a wall, the wall becomes the camera's floor; in the air, the rig eases
-back to the world's up. Ball cam turns the rig to face the ball instead of the car's heading.
-The rig moves only in :func:`advance_rig`, once per env step, so drawing a frame changes
-nothing.
+The camera hangs behind the car and above it, on a rig that follows the car's heading. It
+never rolls: the arena stays upright on the screen, and a car on a wall is seen on its side. Up
+a wall, car cam swings around the car to stay behind it as its nose rises; in the air, it eases
+back to level. Ball cam turns the rig to face the ball instead of the car's heading, and swings
+around the car to look up or down at it. Only the floor stops a swing: the camera stays above
+it and tilts instead. It does pass behind a wall or above the ceiling, which the renderer then
+leaves out, as it draws a surface from its inside only. The rig moves only in
+:func:`advance_rig`, once per env step, so drawing a frame changes nothing.
 
 Rocket League's world is left-handed: a car facing +y has its right toward -x. Directions here
 keep RocketSim's ``forward``, ``right`` and ``up``, and the screen's right is the car's right.
@@ -18,11 +21,11 @@ from dataclasses import dataclass
 import numpy as np
 
 WORLD_UP = (0.0, 0.0, 1.0)
-#: How fast the rig follows the car's heading, and the up of the surface under it, or the
-#: world's up in the air: the seconds to cover about two thirds of the way.
+#: How fast the rig follows the car's heading, and its pitch on a surface, or eases back to
+#: level in the air: the seconds to cover about two thirds of the way.
 TURN_SECONDS = 0.08
-SURFACE_UP_SECONDS = 0.12
-AIR_UP_SECONDS = 0.6
+SURFACE_PITCH_SECONDS = 0.12
+AIR_PITCH_SECONDS = 0.6
 #: At stiffness 0 the camera trails the car by this many seconds of its motion, so that it pulls
 #: back at speed; at stiffness 1 it does not trail at all.
 MOST_TRAIL_SECONDS = 0.05
@@ -31,11 +34,11 @@ MOST_TRAIL_SECONDS = 0.05
 PLACED_DISTANCE = 500.0
 #: A switch between car cam and ball cam takes this long at transition speed 1.
 TRANSITION_SECONDS = 0.25
-#: Ball cam looks up at a high ball by swinging the camera around the car, which keeps the car
-#: at the bottom of the screen, up to this many degrees (more would take the camera under the
-#: car), then by tilting it, up to this many more.
-BALL_CAM_SWING_LIMIT = 20.0
-BALL_CAM_TILT_LIMIT = 30.0
+#: The camera looks up, at a high ball or up a wall, by swinging around the car, which keeps the
+#: car where it is on the screen, as far as it can without coming nearer the floor than this
+#: (uu); then by tilting, up to this many degrees more.
+FLOOR_CLEARANCE = 20.0
+TILT_LIMIT = 30.0
 
 
 @dataclass(frozen=True)
@@ -79,14 +82,15 @@ class CameraRig:
 
     :ivar anchor: the point the camera hangs behind: the car, or trailing it below full
         stiffness.
-    :ivar forward: the rig's heading, square to ``up``.
-    :ivar up: the rig's up.
+    :ivar forward: the rig's heading, level.
+    :ivar pitch: how far up (positive) or down car cam looks, to stay behind the nose of a car
+        on a wall, in radians.
     :ivar ball_cam: how far the rig has swung to ball cam: 0 is car cam, 1 ball cam.
     """
 
     anchor: tuple[float, float, float]
     forward: tuple[float, float, float]
-    up: tuple[float, float, float]
+    pitch: float
     ball_cam: float
 
 
@@ -109,65 +113,74 @@ class Camera:
 def start_rig(car_position: np.ndarray, car_forward: np.ndarray, car_up: np.ndarray,
               ball_cam: bool) -> CameraRig:
     """A rig settled behind a car on the ground: heading where it heads."""
-    up = np.array(WORLD_UP)
-    forward = _flatten(car_forward, up)
+    forward = _level(car_forward)
     if forward is None:
-        forward = _flatten(car_up, up)
-    return CameraRig(tuple(np.asarray(car_position, float)), tuple(forward), WORLD_UP,
+        forward = _level(car_up)
+    return CameraRig(tuple(np.asarray(car_position, float)), tuple(forward), 0.0,
                      1.0 if ball_cam else 0.0)
 
 
 def advance_rig(rig: CameraRig, car_position: np.ndarray, car_forward: np.ndarray,
-                car_up: np.ndarray, car_on_ground: bool, ball_position: np.ndarray | None,
-                ball_cam: bool, seconds: float, settings: CameraSettings) -> CameraRig:
+                car_on_ground: bool, ball_position: np.ndarray | None, ball_cam: bool,
+                seconds: float, settings: CameraSettings) -> CameraRig:
     """The rig ``seconds`` later, following the car and, on ball cam, turning to the ball.
 
+    :param car_on_ground: whether the car stands on its wheels, on the floor, a wall or the
+        ceiling.
     :param ball_position: the ball, or None while it is out of play.
     """
-    up = np.array(rig.up)
-    target_up = np.asarray(car_up) if car_on_ground else np.array(WORLD_UP)
-    up = _normalized(up + (target_up - up) * _approach(seconds, SURFACE_UP_SECONDS
-                                                        if car_on_ground else AIR_UP_SECONDS))
-    forward = _flatten(np.array(rig.forward), up)
-    heading = _flatten(car_forward, up)
-    if forward is None:
-        forward = heading if heading is not None else _flatten(np.eye(3)[np.argmin(abs(up))], up)
+    forward = np.array(rig.forward)
+    # A nose that points nearly straight up or down has no steady heading: the steeper it
+    # points, the less the rig follows where it heads.
+    steadiness = math.hypot(float(car_forward[0]), float(car_forward[1]))
+    heading = _level(car_forward)
     if heading is None:
         heading = forward
     step = seconds * settings.transition_speed / TRANSITION_SECONDS
     amount = rig.ball_cam + step if ball_cam else rig.ball_cam - step
     amount = 1.0 if amount > 1.0 - 1e-9 else 0.0 if amount < 1e-9 else amount  # no rounding residue
-    to_ball = None if ball_position is None else _flatten(ball_position - car_position, up)
+    to_ball = None if ball_position is None else _level(ball_position - car_position)
     if to_ball is not None and amount > 0.0:
-        blended = _flatten(heading * (1.0 - amount) + to_ball * amount, up)
+        blended = _level(heading * (1.0 - amount) + to_ball * amount)
         heading = to_ball if blended is None else blended
-    turned = _flatten(forward + (heading - forward) * _approach(seconds, TURN_SECONDS), up)
-    if turned is None:
-        turned = heading
+        steadiness = steadiness * (1.0 - amount) + amount
+    turned = _turned(forward, heading, _approach(seconds, TURN_SECONDS) * steadiness)
+    if car_on_ground:
+        nose = math.asin(max(-1.0, min(1.0, float(car_forward[2]))))
+        pitch = rig.pitch + (nose - rig.pitch) * _approach(seconds, SURFACE_PITCH_SECONDS)
+    else:
+        pitch = rig.pitch * (1.0 - _approach(seconds, AIR_PITCH_SECONDS))
     anchor = np.array(rig.anchor)
     trail_seconds = (1.0 - settings.stiffness) * MOST_TRAIL_SECONDS
     if trail_seconds == 0.0 or np.linalg.norm(car_position - anchor) > PLACED_DISTANCE:
         anchor = np.asarray(car_position, float)
     else:
         anchor = anchor + (car_position - anchor) * _approach(seconds, trail_seconds)
-    return CameraRig(tuple(anchor), tuple(turned), tuple(up), amount)
+    return CameraRig(tuple(anchor), tuple(turned), pitch, amount)
 
 
 def camera_view(rig: CameraRig, car_position: np.ndarray, ball_position: np.ndarray | None,
                 settings: CameraSettings) -> Camera:
-    """The camera on ``rig`` behind the car at ``car_position``; on ball cam, looking up at a
-    ball above the rig's horizon."""
-    forward, up = np.array(rig.forward), np.array(rig.up)
-    swing = tilt = 0.0
+    """The camera on ``rig`` behind the car at ``car_position``; on ball cam, looking up or down
+    at the ball."""
+    forward, up = np.array(rig.forward), np.array(WORLD_UP)
+    elevation = rig.pitch
     if ball_position is not None and rig.ball_cam > 0.0:
         offset = ball_position - car_position
-        elevation = math.atan2(float(offset @ up), max(float(offset @ forward), 1.0))
-        elevation = max(0.0, elevation) * rig.ball_cam
-        swing = min(elevation, math.radians(BALL_CAM_SWING_LIMIT))
-        tilt = min(elevation - swing, math.radians(BALL_CAM_TILT_LIMIT))
+        to_ball = math.atan2(float(offset[2]),
+                             max(math.hypot(float(offset[0]), float(offset[1])), 1.0))
+        elevation += (to_ball - elevation) * rig.ball_cam
+    # Swung up by an angle, the camera is lower by distance * sin(angle) - height * cos(angle).
+    arm = math.hypot(settings.distance, settings.height)
+    room = (rig.anchor[2] - FLOOR_CLEARANCE) / arm
+    swing = min(elevation, math.atan2(settings.height, settings.distance)
+                + math.asin(max(-1.0, min(1.0, room))))
+    tilt = min(elevation - swing, math.radians(TILT_LIMIT))
     forward, up = _pitched(forward, up, swing)
     position = np.array(rig.anchor) - forward * settings.distance + up * settings.height
-    look, screen_up = _pitched(forward, up, math.radians(settings.angle) + tilt)
+    # No further down than straight down, where the arena would turn upside down.
+    look, screen_up = _pitched(forward, up, max(math.radians(settings.angle) + tilt,
+                                                -math.pi / 2 - swing))
     return Camera(tuple(position), tuple(look), tuple(screen_up), settings.field_of_view)
 
 
@@ -177,18 +190,21 @@ def _pitched(forward: np.ndarray, up: np.ndarray, angle: float) -> tuple[np.ndar
             up * math.cos(angle) - forward * math.sin(angle))
 
 
+def _turned(forward: np.ndarray, heading: np.ndarray, share: float) -> np.ndarray:
+    """``forward`` turned ``share`` of the way to ``heading``, the short way round; both level."""
+    angle = share * math.atan2(float(forward[0] * heading[1] - forward[1] * heading[0]),
+                               float(forward @ heading))
+    return np.array([forward[0] * math.cos(angle) - forward[1] * math.sin(angle),
+                     forward[0] * math.sin(angle) + forward[1] * math.cos(angle), 0.0])
+
+
 def _approach(seconds: float, time_constant: float) -> float:
     """The share of the way an exponential follower covers in ``seconds``."""
     return 1.0 - math.exp(-seconds / time_constant)
 
 
-def _normalized(vector: np.ndarray) -> np.ndarray:
-    return vector / np.linalg.norm(vector)
-
-
-def _flatten(vector: np.ndarray, up: np.ndarray) -> np.ndarray | None:
-    """``vector`` laid flat on the plane square to ``up``, as a direction; None when it points
-    along ``up``."""
-    flat = np.asarray(vector, float) - (np.asarray(vector, float) @ up) * up
-    length = float(np.linalg.norm(flat))
-    return None if length < 1e-6 else flat / length
+def _level(vector: np.ndarray) -> np.ndarray | None:
+    """``vector`` laid level, as a direction; None when it points straight up or down."""
+    level = np.array([float(vector[0]), float(vector[1]), 0.0])
+    length = float(np.linalg.norm(level))
+    return None if length < 1e-6 else level / length
