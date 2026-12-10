@@ -796,8 +796,7 @@ class PlayWindow:
         frame = self._env.render()
         if self._pause is not None:
             return self._painter.paint(self._pause.view(), background=frame)
-        surface = pygame.image.frombuffer(frame.tobytes(), (frame.shape[1], frame.shape[0]),
-                                          "RGB")
+        surface = pygame.image.frombuffer(frame, (frame.shape[1], frame.shape[0]), "RGB")
         footer = self._footer()
         if footer:
             surface = surface.copy()

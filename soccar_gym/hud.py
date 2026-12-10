@@ -103,13 +103,17 @@ class HudPainter:
 
     def paint(self, frame: np.ndarray, hud: Hud) -> np.ndarray:
         """``frame`` with ``hud`` over it, as a new read-only array."""
-        surface = pygame.image.frombytes(frame.tobytes(), (self.width, self.height), "RGB")
+        # Painted straight onto a copy of the frame's bytes: turning a whole frame into a
+        # surface of pygame's own and back takes several times as long as the painting.
+        painted = np.array(frame, np.uint8, order="C")
+        surface = pygame.image.frombuffer(painted, (self.width, self.height), "RGB")
         self._scoreboard(surface, hud)
         self._boost_meter(surface, hud.boost)
         if hud.banner:
             self._banner(surface, hud)
-        painted = np.frombuffer(pygame.image.tobytes(surface, "RGB"), np.uint8)
-        return painted.reshape(self.height, self.width, 3)
+        del surface
+        painted.flags.writeable = False
+        return painted
 
     def message(self, banner: str, caption: str = "") -> np.ndarray:
         """A frame of ``banner`` and ``caption`` alone, as the banners show them, on the clock's
