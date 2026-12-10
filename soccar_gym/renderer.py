@@ -2,9 +2,12 @@
 
 The arena drawn is the one the physics uses: its collision meshes, plus the floor and the side
 walls, which RocketSim adds as planes. One light shades every face, in team colors: blue's half
-and goal at negative y, orange's at positive y. The meshes face the field, so from outside the
-arena its walls are not drawn, as in Rocket League. A frame depends on its :class:`Scene` alone,
-and is read back whole, once OpenGL has finished it, before :meth:`Renderer.draw` returns.
+and goal at negative y, orange's at positive y. The arena's curves are shaded smooth, its
+colors run smoothly from one team's to the other's and from the walls into the ceiling, and the
+field's markings and the seams of the walls are drawn by the pixel, so they stay sharp at any
+distance. The meshes face the field, so from outside the arena its walls are not drawn, as in
+Rocket League. A frame depends on its :class:`Scene` alone, and is read back whole, once
+OpenGL has finished it, before :meth:`Renderer.draw` returns.
 """
 
 from __future__ import annotations
@@ -35,14 +38,17 @@ GRASS = ((0.17, 0.40, 0.19), (0.15, 0.36, 0.17))
 FIELD_LINE = (0.85, 0.88, 0.85)
 WALL = {Team.BLUE: (0.17, 0.27, 0.52), Team.ORANGE: (0.55, 0.31, 0.15)}
 GOAL = {Team.BLUE: (0.20, 0.42, 0.95), Team.ORANGE: (1.00, 0.52, 0.14)}
-CEILING = (0.13, 0.14, 0.18)
+CEILING = (0.21, 0.23, 0.33)
+#: What the arena fades toward with distance.
+HAZE = (0.07, 0.09, 0.15)
 CAR = {Team.BLUE: (0.10, 0.38, 0.95), Team.ORANGE: (1.00, 0.48, 0.08)}
 CAR_WINDOWS = (0.05, 0.06, 0.08)
 TIRES = (0.04, 0.04, 0.04)
 BALL = (0.86, 0.86, 0.83)
 BALL_PANEL = (0.55, 0.57, 0.62)
-BALL_SHADOW = (0.06, 0.15, 0.08)
+SHADOW = (0.06, 0.15, 0.08)
 FLAME = {Team.BLUE: (0.45, 0.78, 1.00), Team.ORANGE: (1.00, 0.58, 0.16)}
+FLAME_CORE = (1.00, 0.97, 0.88)
 GOAL_FRAME = {Team.BLUE: (0.55, 0.75, 1.00), Team.ORANGE: (1.00, 0.75, 0.45)}
 PAD_BASE = (0.10, 0.22, 0.12)
 BOOST = {True: (1.00, 0.74, 0.12), False: (1.00, 0.86, 0.36)}
@@ -51,6 +57,15 @@ _SIDE_WALL_X, _BACK_WALL_Y, _GOAL_BACK_Y, _CEILING_Z = 4096.0, 5120.0, 6000.0, 2
 _GOAL_HALF_WIDTH, _GOAL_HEIGHT, _GOAL_FRAME_SIZE = 896.0, 640.0, 60.0
 _STRIP = 512.0
 _BALL_RADIUS = 91.25
+_WALL_TOP = 1536.0
+#: The centre circle's radius, and the box in front of each goal: half its width, its depth.
+_CENTRE_CIRCLE, _GOAL_BOX_HALF_WIDTH, _GOAL_BOX_DEPTH = 1000.0, 1400.0, 620.0
+#: Edges that turn less than this are shaded smooth.
+_CREASE_DEGREES = 40.0
+
+#: What a shape is drawn as: lit by the light; the arena, lit, with its markings, seams and
+#: haze; glowing, in its own color whatever the light; one flat color.
+_LIT, _ARENA, _GLOWING, _FLAT = range(4)
 
 _VERTEX_SHADER = """
 #version 330
@@ -61,24 +76,113 @@ in vec3 in_normal;
 in vec3 in_color;
 out vec3 v_normal;
 out vec3 v_color;
+out vec3 v_world;
 void main() {
+    vec4 world = model * vec4(in_position, 1.0);
+    v_world = world.xyz;
     v_normal = mat3(model) * in_normal;
     v_color = in_color;
-    gl_Position = view_projection * model * vec4(in_position, 1.0);
+    gl_Position = view_projection * world;
 }
 """
 _FRAGMENT_SHADER = """
 #version 330
 uniform vec3 light_direction;
+uniform vec3 eye;
+uniform int kind;
+uniform vec4 tint;
 in vec3 v_normal;
 in vec3 v_color;
+in vec3 v_world;
 out vec4 f_color;
+
+const int ARENA = 1, GLOWING = 2, FLAT = 3;
+const float BACK_WALL_Y = %(back_wall_y)s, CEILING_Z = %(ceiling_z)s, WALL_TOP = %(wall_top)s;
+const float GOAL_HALF_WIDTH = %(goal_half_width)s, CENTRE_CIRCLE = %(centre_circle)s;
+const vec2 GOAL_BOX = vec2(%(goal_box_half_width)s, %(goal_box_depth)s);
+const vec3 CEILING = vec3(%(ceiling)s), FIELD_LINE = vec3(%(field_line)s), HAZE = vec3(%(haze)s);
+
+// How much of the pixel a line covers, this far from its middle: never less than a pixel
+// wide, so that a line far away thins out instead of breaking up.
+float stroke(float away, float half_width) {
+    return clamp((half_width - away) / max(fwidth(away), 1e-4) + 0.5, 0.0, 1.0);
+}
+
+// Lines every `spacing` of a coordinate; where a pixel spans several, their average.
+float lines(float coordinate, float spacing, float half_width) {
+    float away = abs(fract(coordinate / spacing + 0.5) - 0.5) * spacing;
+    float pixel = max(fwidth(coordinate), 1e-4);
+    float sharp = clamp((half_width - away) / pixel + 0.5, 0.0, 1.0);
+    return mix(sharp, 2.0 * half_width / spacing, smoothstep(0.15, 0.5, pixel / spacing));
+}
+
+// The field's markings: the halfway line, the centre circle, a box in front of each goal and
+// the goal lines.
+float markings(vec2 point) {
+    const float half_width = 9.0;
+    vec2 side = abs(point);
+    float marked = stroke(side.y, half_width);
+    marked = max(marked, stroke(abs(length(point) - CENTRE_CIRCLE), half_width));
+    vec2 box = vec2(side.x - GOAL_BOX.x, abs(side.y - (BACK_WALL_Y - 0.5 * GOAL_BOX.y)) - 0.5 * GOAL_BOX.y);
+    float outline = abs(length(max(box, 0.0)) + min(max(box.x, box.y), 0.0));
+    marked = max(marked, stroke(outline, half_width) * step(side.y, BACK_WALL_Y - 1.0));
+    marked = max(marked, stroke(abs(side.y - BACK_WALL_Y), half_width)
+                         * step(side.x, GOAL_HALF_WIDTH));
+    return marked;
+}
+
 void main() {
     vec3 normal = normalize(v_normal);
+    vec3 color = v_color * tint.rgb;
+    float opacity = tint.a;
+    if (kind == FLAT) {
+        f_color = tint;
+        return;
+    }
+    if (kind == GLOWING) {
+        f_color = vec4(color, opacity);
+        return;
+    }
+    // Every derivative is taken outside the branches below, where it is defined.
+    float marked = markings(v_world.xy);
+    vec3 along = 1.0 - normal * normal;
+    float seams = max(lines(v_world.z, 512.0, 2.5) * along.z,
+                      max(lines(v_world.x, 1024.0, 2.5) * along.x,
+                          lines(v_world.y, 1024.0, 2.5) * along.y));
+    float net = max(lines(v_world.z, 80.0, 1.6) * along.z,
+                    max(lines(v_world.x, 80.0, 1.6) * along.x,
+                        lines(v_world.y, 80.0, 1.6) * along.y));
+    if (kind == ARENA) {
+        bool on_floor = v_world.z < 1.0 && normal.z > 0.9;
+        bool in_goal = abs(v_world.y) > BACK_WALL_Y + 0.5;
+        if (on_floor) {
+            color = mix(color, FIELD_LINE, marked);
+        } else if (in_goal) {
+            color = mix(color, min(color * 1.25 + 0.05, 1.0), net);
+        } else {
+            color = mix(color, CEILING, smoothstep(WALL_TOP, CEILING_Z, v_world.z));
+            color = mix(color, color * 1.22 + 0.025, seams);
+        }
+    }
     float light = 0.42 + 0.38 * max(dot(normal, light_direction), 0.0) + 0.2 * (0.5 + 0.5 * normal.z);
-    f_color = vec4(v_color * light, 1.0);
+    color *= light;
+    if (kind == ARENA) {
+        color = mix(color, HAZE, 0.55 * (1.0 - exp(-distance(eye, v_world) / 16000.0)));
+    }
+    f_color = vec4(color, opacity);
 }
 """
+
+
+def _fragment_shader() -> str:
+    def numbers(values) -> str:
+        return ", ".join(repr(float(value)) for value in values)
+
+    return _FRAGMENT_SHADER % {
+        "back_wall_y": _BACK_WALL_Y, "ceiling_z": _CEILING_Z, "wall_top": _WALL_TOP,
+        "goal_half_width": _GOAL_HALF_WIDTH, "centre_circle": _CENTRE_CIRCLE,
+        "goal_box_half_width": _GOAL_BOX_HALF_WIDTH, "goal_box_depth": _GOAL_BOX_DEPTH,
+        "ceiling": numbers(CEILING), "field_line": numbers(FIELD_LINE), "haze": numbers(HAZE)}
 
 
 @dataclass(frozen=True)
@@ -218,13 +322,15 @@ class Renderer:
         context = self._context
         with context:
             self._program = context.program(vertex_shader=_VERTEX_SHADER,
-                                            fragment_shader=_FRAGMENT_SHADER)
+                                            fragment_shader=_fragment_shader())
+            self._drawn_as: tuple[int, tuple[float, ...]] | None = None
             self._arena = self._vertex_array(_arena_vertices(arena_meshes))
+            self._goal_frames = self._vertex_array(_goal_frames())
             self._ball = self._vertex_array(_sphere(_BALL_RADIUS, BALL, 3, BALL_PANEL))
-            self._ball_shadow = self._vertex_array(_cylinder(_BALL_RADIUS, 0.0, BALL_SHADOW))
+            self._ball_shadow = self._vertex_array(_cylinder(_BALL_RADIUS, 0.0, SHADOW))
             self._cars = {(team, body): self._vertex_array(_car(CAR[team], CAR_SHAPES[body]))
                           for team in Team for body in CarBody}
-            self._flames = {(team, body): self._vertex_array(_flame(FLAME[team],
+            self._flames = {(team, body): self._vertex_array(_flame(FLAME[team], FLAME_CORE,
                                                                     CAR_SHAPES[body]))
                             for team in Team for body in CarBody}
             self._pad_bases = {big: self._vertex_array(_cylinder(radius, 3.0, PAD_BASE))
@@ -244,7 +350,7 @@ class Renderer:
         with context:
             self._framebuffer.use()
             context.clear(*BACKGROUND, 1.0, depth=1.0)
-            context.enable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
+            context.enable_only(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
             # The view keeps the car's right on the screen's right, which mirrors Rocket
             # League's left-handed world: faces seen from the front wind clockwise.
             context.front_face = "cw"
@@ -253,23 +359,28 @@ class Renderer:
             self._program["view_projection"].write(_matrix_bytes(view_projection))
             light = np.array(LIGHT_DIRECTION)
             self._program["light_direction"].value = tuple(light / np.linalg.norm(light))
-            self._render(self._arena, np.eye(4))
+            self._program["eye"].value = tuple(scene.camera.position)
+            self._drawn_as = None
+            self._render(self._arena, np.eye(4), _ARENA)
+            self._render(self._goal_frames, np.eye(4))
             for (position, big), active in zip(self._pads, scene.pads_active, strict=True):
                 self._render(self._pad_bases[big], _translation((position[0], position[1], 0.0)))
                 if active:
                     self._render(self._pad_boosts[big], _translation(
                         position if big else (position[0], position[1], 0.0)))
+            # Shadows fall straight down, onto the floor: just above it and its markings.
             if scene.ball_position is not None:
                 x, y, _ = scene.ball_position
-                # Just above the floor and its centre line.
                 self._render(self._ball_shadow, _translation((x, y, 1.6)))
                 self._render(self._ball, _placement(scene.ball_position, *scene.ball_axes))
             for car in scene.cars:
                 if car.visible:
                     model = _placement(car.position, car.forward, car.right, car.up)
+                    self._render(self._cars[car.team, car.body], _FLOORED @ model, _FLAT,
+                                 (*SHADOW, 1.0))
                     self._render(self._cars[car.team, car.body], model)
                     if car.boosting:
-                        self._render(self._flames[car.team, car.body], model)
+                        self._render(self._flames[car.team, car.body], model, _GLOWING)
             context.copy_framebuffer(self._resolved, self._framebuffer)
             context.finish()
             pixels = self._resolved.read(components=3, alignment=1)
@@ -280,7 +391,14 @@ class Renderer:
         return self._context.vertex_array(
             self._program, [(buffer, "3f 3f 3f", "in_position", "in_normal", "in_color")])
 
-    def _render(self, vertex_array: moderngl.VertexArray, model: np.ndarray) -> None:
+    def _render(self, vertex_array: moderngl.VertexArray, model: np.ndarray, kind: int = _LIT,
+                tint: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)) -> None:
+        """Draw a shape placed by ``model``, as ``kind`` (:data:`_LIT` and the others); its
+        colors are multiplied by ``tint``."""
+        if self._drawn_as != (kind, tint):
+            self._program["kind"].value = kind
+            self._program["tint"].value = tint
+            self._drawn_as = (kind, tint)
         self._program["model"].write(_matrix_bytes(model))
         vertex_array.render(moderngl.TRIANGLES)
 
@@ -311,6 +429,11 @@ def _placement(position, forward, right, up) -> np.ndarray:
     return matrix
 
 
+#: Flat on the floor, straight under where it was: what a shadow is drawn with.
+_FLOORED = np.diag([1.0, 1.0, 0.0, 1.0])
+_FLOORED[2, 3] = 1.7
+
+
 def _view(camera: Camera) -> np.ndarray:
     forward, up = np.array(camera.forward), np.array(camera.up)
     right = np.cross(up, forward)
@@ -334,20 +457,56 @@ def _projection(camera: Camera, aspect: float) -> np.ndarray:
 
 
 def _flat(corners: np.ndarray, colors: np.ndarray) -> np.ndarray:
-    """Triangles ``corners`` (n, 3, 3) as vertices of position, face normal and color."""
+    """Triangles ``corners`` (n, 3, 3) as vertices of position, face normal and color;
+    ``colors`` is one color, a color for each triangle, or one for each of its corners."""
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    colors = np.broadcast_to(np.asarray(colors, float), (len(corners), 3))
     return np.concatenate([corners, np.repeat(normals[:, None], 3, axis=1),
-                           np.repeat(colors[:, None], 3, axis=1)], axis=2).reshape(-1, 9)
+                           _corner_colors(corners, colors)], axis=2).reshape(-1, 9)
+
+
+def _smooth(corners: np.ndarray, colors: np.ndarray) -> np.ndarray:
+    """As :func:`_flat`, with normals that run smoothly over a curve: a corner's normal is the
+    mean, weighted by area, of the faces around its point that turn less than
+    :data:`_CREASE_DEGREES` from its own face, so that a sharp edge stays sharp."""
+    areas = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    facing = areas / np.linalg.norm(areas, axis=1, keepdims=True)
+    count = 3 * len(corners)
+    _, point = np.unique(np.round(corners.reshape(-1, 3), 3), axis=0, return_inverse=True)
+    point = point.reshape(-1)
+    order = np.argsort(point, kind="stable")
+    _, starts, sizes = np.unique(point[order], return_index=True, return_counts=True)
+    # Every pair of corners at the same point: each corner, with each corner around its point.
+    around = sizes[point]
+    first = np.repeat(np.arange(count), around)
+    nth = np.arange(len(first)) - np.repeat(np.cumsum(around) - around, around)
+    second = order[starts[point[first]] + nth]
+    kept = (np.einsum("ij,ij->i", facing[first // 3], facing[second // 3])
+            > math.cos(math.radians(_CREASE_DEGREES)))
+    normals = np.zeros((count, 3))
+    np.add.at(normals, first[kept], areas[second[kept] // 3])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    return np.concatenate([corners.reshape(-1, 3), normals,
+                           _corner_colors(corners, colors).reshape(-1, 3)], axis=1)
+
+
+def _corner_colors(corners: np.ndarray, colors) -> np.ndarray:
+    colors = np.asarray(colors, float)
+    if colors.ndim == 2:
+        colors = colors[:, None]
+    return np.broadcast_to(colors, corners.shape)
+
+
+def _quad_corners(corner, edge_a, edge_b) -> np.ndarray:
+    """A parallelogram's two triangles, facing ``edge_a`` x ``edge_b``."""
+    corner, edge_a, edge_b = (np.asarray(v, float) for v in (corner, edge_a, edge_b))
+    return np.array([[corner, corner + edge_a, corner + edge_a + edge_b],
+                     [corner, corner + edge_a + edge_b, corner + edge_b]])
 
 
 def _quad(corner, edge_a, edge_b, color) -> np.ndarray:
     """A parallelogram, facing ``edge_a`` x ``edge_b``."""
-    corner, edge_a, edge_b = (np.asarray(v, float) for v in (corner, edge_a, edge_b))
-    corners = np.array([[corner, corner + edge_a, corner + edge_a + edge_b],
-                        [corner, corner + edge_a + edge_b, corner + edge_b]])
-    return _flat(corners, color)
+    return _flat(_quad_corners(corner, edge_a, edge_b), color)
 
 
 def _side_of(y: np.ndarray) -> np.ndarray:
@@ -356,36 +515,42 @@ def _side_of(y: np.ndarray) -> np.ndarray:
     return t * t * (3 - 2 * t)
 
 
-def _wall_color(points: np.ndarray) -> np.ndarray:
-    side = _side_of(points[:, 1])[:, None]
-    color = np.array(WALL[Team.BLUE]) * (1 - side) + np.array(WALL[Team.ORANGE]) * side
-    in_goal = np.abs(points[:, 1]) > _BACK_WALL_Y + 1.0
-    color[in_goal] = np.where(points[in_goal, 1:2] > 0, GOAL[Team.ORANGE], GOAL[Team.BLUE])
-    color[(points[:, 2] > _CEILING_Z - 100.0) & ~in_goal] = CEILING
-    return color
+def _wall_colors(corners: np.ndarray) -> np.ndarray:
+    """A color for each corner of the walls' triangles ``corners`` (n, 3, 3): from blue's to
+    orange's along the field, point by point, and a whole triangle inside a goal in the
+    goal's. The ceiling's color comes with height, by the pixel."""
+    side = _side_of(corners[..., 1])[..., None]
+    colors = np.array(WALL[Team.BLUE]) * (1 - side) + np.array(WALL[Team.ORANGE]) * side
+    middle_y = corners[..., 1].mean(axis=1)
+    in_goal = np.abs(middle_y) > _BACK_WALL_Y + 1.0
+    colors[in_goal] = np.where(middle_y[in_goal, None, None] > 0, GOAL[Team.ORANGE],
+                               GOAL[Team.BLUE])
+    return colors
 
 
 def _arena_vertices(meshes: Sequence[TriangleMesh]) -> np.ndarray:
-    parts = []
-    for mesh in meshes:
-        corners = mesh.vertices[mesh.triangles]
-        parts.append(_flat(corners, _wall_color(corners.mean(axis=1))))
+    curved = np.concatenate([mesh.vertices[mesh.triangles] for mesh in meshes])
+    parts = [_smooth(curved, _wall_colors(curved))]
+    planes = []
     strips = np.arange(-12 * _STRIP, 12 * _STRIP, _STRIP)
     for index, y in enumerate(strips):
         parts.append(_quad((-_SIDE_WALL_X, y, 0.0), (2 * _SIDE_WALL_X, 0.0, 0.0),
                            (0.0, _STRIP, 0.0), GRASS[index % 2]))
-        for x, edges in ((_SIDE_WALL_X, ((0.0, 0.0, _CEILING_Z), (0.0, _STRIP, 0.0))),
-                         (-_SIDE_WALL_X, ((0.0, _STRIP, 0.0), (0.0, 0.0, _CEILING_Z)))):
-            if abs(y + _STRIP / 2) < _BACK_WALL_Y:
-                color = _wall_color(np.array([[x, y + _STRIP / 2, 0.0]]))[0]
-                parts.append(_quad((x, y, 0.0), *edges, color))
         if abs(y + _STRIP / 2) < _BACK_WALL_Y:
-            parts.append(_quad((-_SIDE_WALL_X, y, _CEILING_Z), (0.0, _STRIP, 0.0),
-                               (2 * _SIDE_WALL_X, 0.0, 0.0), CEILING))
-    parts.append(_quad((-_SIDE_WALL_X, -20.0, 1.0), (2 * _SIDE_WALL_X, 0.0, 0.0),
-                       (0.0, 40.0, 0.0), FIELD_LINE))
-    # Each goal's posts and crossbar: boxes just behind the back wall's face, so that only
-    # their halves inside the goal mouth show.
+            for x, edges in ((_SIDE_WALL_X, ((0.0, 0.0, _CEILING_Z), (0.0, _STRIP, 0.0))),
+                             (-_SIDE_WALL_X, ((0.0, _STRIP, 0.0), (0.0, 0.0, _CEILING_Z)))):
+                planes.append(_quad_corners((x, y, 0.0), *edges))
+            planes.append(_quad_corners((-_SIDE_WALL_X, y, _CEILING_Z), (0.0, _STRIP, 0.0),
+                                        (2 * _SIDE_WALL_X, 0.0, 0.0)))
+    planes = np.concatenate(planes)
+    parts.append(_flat(planes, _wall_colors(planes)))
+    return np.concatenate(parts)
+
+
+def _goal_frames() -> np.ndarray:
+    """Each goal's posts and crossbar: boxes just behind the back wall's face, so that only
+    their halves inside the goal mouth show."""
+    parts = []
     size = _GOAL_FRAME_SIZE
     for team, side in ((Team.BLUE, -1.0), (Team.ORANGE, 1.0)):
         y = side * (_BACK_WALL_Y + 1.0 + size / 2)
@@ -414,24 +579,30 @@ def _box(center, size, color) -> np.ndarray:
     return np.concatenate(parts)
 
 
-def _car(color, shape: CarShape) -> np.ndarray:
-    """A car of ``shape`` in its own axes. The body is the hitbox, reaching down over the
-    wheels, which stand on the ground when the car rests; the cabin sits on its back half."""
+def _car_boxes(color, shape: CarShape) -> list[tuple]:
+    """A car of ``shape`` in its own axes, as boxes of centre, size and color. The body is the
+    hitbox, reaching down over the wheels, which stand on the ground when the car rests; the
+    cabin sits on its back half."""
     (length, width, height), (offset_x, _, offset_z) = shape.hitbox_size, shape.hitbox_offset
     top = offset_z + height / 2
     bottom = max(offset_z - height / 2 - 9.4, 4.0 - shape.rest_z)
-    wheels = [_box((x, side * (width / 2 - 7.0), radius - shape.rest_z),
-                   (2 * radius, 16.0, 2 * radius), TIRES)
+    boxes = [((offset_x, 0.0, (top + bottom) / 2), (length, width, top - bottom), color)]
+    boxes.append(((offset_x - 0.18 * length, 0.0, top + 6.0),
+                  (0.46 * length, width - 20.0, 12.0), CAR_WINDOWS))
+    boxes += [((x, side * (width / 2 - 7.0), radius - shape.rest_z),
+               (2 * radius, 16.0, 2 * radius), TIRES)
               for x, radius in (shape.front_wheels, shape.back_wheels) for side in (-1.0, 1.0)]
-    return np.concatenate([
-        _box((offset_x, 0.0, (top + bottom) / 2), (length, width, top - bottom), color),
-        _box((offset_x - 0.18 * length, 0.0, top + 6.0), (0.46 * length, width - 20.0, 12.0),
-             CAR_WINDOWS),
-        *wheels])
+    return boxes
 
 
-def _flame(color, shape: CarShape, segments: int = 16) -> np.ndarray:
-    """A boost flame in a car's own axes: a cone out of the back of the body, pointing back."""
+def _car(color, shape: CarShape) -> np.ndarray:
+    """A car of ``shape`` in its own axes (:func:`_car_boxes`)."""
+    return np.concatenate([_box(*box) for box in _car_boxes(color, shape)])
+
+
+def _flame(color, core, shape: CarShape, segments: int = 16) -> np.ndarray:
+    """A boost flame in a car's own axes: a cone out of the back of the body, pointing back,
+    of ``core``'s color at the car and ``color`` at its tip."""
     angles = np.linspace(0.0, 2 * math.pi, segments + 1)
     radius, length = 14.0, 95.0
     base_x = shape.hitbox_offset[0] - shape.hitbox_size[0] / 2
@@ -444,7 +615,8 @@ def _flame(color, shape: CarShape, segments: int = 16) -> np.ndarray:
     outward = corners.mean(axis=1) - (corners.mean(axis=1)[:, 0:1] * (1, 0, 0) + (0, 0, centre_z))
     inward = np.einsum("ij,ij->i", normals, outward) < 0
     corners[inward] = corners[inward][:, ::-1]
-    return _flat(corners, color)
+    colors = np.where(corners[..., 0:1] > base_x - 1.0, core, color)
+    return _flat(corners, colors)
 
 
 def _cylinder(radius: float, height: float, color, segments: int = 24) -> np.ndarray:

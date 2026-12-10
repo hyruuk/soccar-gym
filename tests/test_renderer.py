@@ -18,7 +18,7 @@ from soccar_gym.controls import BUTTON_COUNT
 from soccar_gym.engine import SoccarArena
 from soccar_gym.env import SoccarEnv
 from soccar_gym.match import CarBody, Team
-from soccar_gym.renderer import CAR_SHAPES, CarPose, Renderer, Scene
+from soccar_gym.renderer import CAR_SHAPES, CarPose, Renderer, Scene, _arena_vertices
 
 WIDTH, HEIGHT = 320, 180
 NO_PADS = (False,) * 34  # soccar's boost pads, none up
@@ -222,3 +222,60 @@ def test_the_ball_turns_with_its_axes(renderer):
 
     turned = ((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
     assert not np.array_equal(ball(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))), ball(turned))
+
+
+def test_a_car_in_the_air_casts_a_shadow_on_the_floor(renderer):
+    car = CarPose(Team.BLUE, (0.0, -900.0, 600.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0),
+                  (0.0, 0.0, 1.0))
+    changed, frame = _drawn(renderer, cars=(car,))
+    empty = renderer.draw(Scene(CAMERA, None, (), NO_PADS))
+    darker = changed & (frame.astype(int).sum(axis=2) < empty.astype(int).sum(axis=2) - 30)
+    rows = np.nonzero(darker[HEIGHT // 2:])[0]
+    assert len(rows) > 40
+
+
+def test_the_field_has_its_halfway_line_and_centre_circle(renderer):
+    # From above the centre, looking straight down, blue's end at the bottom of the frame.
+    above = Camera((0.0, 0.0, 1500.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0), 110.0)
+    frame = renderer.draw(Scene(above, None, (), NO_PADS)).astype(int)
+    white = frame.min(axis=2) > 100  # the grass, its shadows and the pads are all under 60
+    middle_row, middle_column = HEIGHT // 2, WIDTH // 2
+    # All along the halfway line, but where a boost pad lies on it.
+    assert white[middle_row - 1:middle_row + 2].any(axis=0).mean() > 0.85
+    # A circle of 1000 uu, 1500 uu below the camera, at 110 degrees across the frame; on its
+    # diagonals, clear of the boost pads that lie on it.
+    reach = round(1000.0 / (1500.0 * np.tan(np.radians(55.0))) * WIDTH / 2 / np.sqrt(2.0))
+    for row in (middle_row - reach, middle_row + reach):
+        for column in (middle_column - reach, middle_column + reach):
+            assert white[row - 2:row + 3, column - 2:column + 3].any()
+    assert not white[middle_row + 20:middle_row + 40, middle_column - 10:middle_column + 10].any()
+
+
+def test_the_arenas_curves_are_shaded_and_colored_smoothly():
+    meshes = [read_collision_mesh_file(path) for path in collision_mesh_files(HOMEMADE_ARENA_FOLDER)]
+    curved = sum(len(mesh.triangles) for mesh in meshes) * 3
+    vertices = _arena_vertices(meshes)[:curved]
+    position, normal, color = vertices[:, 0:3], vertices[:, 3:6], vertices[:, 6:9]
+    assert np.linalg.norm(normal, axis=1) == pytest.approx(1.0)
+    # Up the curve from the floor to a side wall, in the middle of the field: every corner at a
+    # point has the point's one normal, which turns from straight up to straight into the field.
+    on_curve = ((np.abs(position[:, 1]) < 300) & (position[:, 0] > 3800)
+                & (position[:, 2] < 250) & (position[:, 2] > 1))
+    points, index = np.unique(np.round(position[on_curve], 3), axis=0, return_inverse=True)
+    assert len(points) > 10
+    for point in range(len(points)):
+        normals = normal[on_curve][index.reshape(-1) == point]
+        assert np.abs(normals - normals[0]).max() < 1e-6
+        centre = np.array([4096.0 - 256.0, 256.0])
+        outward = (points[point][[0, 2]] - centre) / 256.0
+        assert normals[0][[0, 2]] == pytest.approx(-outward, abs=0.02)
+    # Along a wall the color runs from blue's to orange's with no step: corners at one point
+    # of the field's walls have one color.
+    in_field = np.abs(position[:, 1]) < 5000
+    _, index, counts = np.unique(np.round(position[in_field], 3), axis=0, return_inverse=True,
+                                 return_counts=True)
+    order = np.argsort(index.reshape(-1), kind="stable")
+    grouped = color[in_field][order]
+    first = np.repeat(grouped[np.cumsum(counts) - counts], counts, axis=0)
+    assert np.abs(grouped - first).max() < 1e-9
+
