@@ -18,7 +18,8 @@ from soccar_gym.controls import BUTTON_COUNT
 from soccar_gym.engine import SoccarArena
 from soccar_gym.env import SoccarEnv
 from soccar_gym.match import CarBody, Team
-from soccar_gym.renderer import CAR_SHAPES, CarPose, Renderer, Scene, _arena_vertices
+from soccar_gym.renderer import (CAR, CAR_SHAPES, DEMOLITION_SECONDS, CarPose, Demolition,
+                                    Renderer, Scene, _arena_vertices, _car_boxes, _car_parts)
 
 WIDTH, HEIGHT = 320, 180
 NO_PADS = (False,) * 34  # soccar's boost pads, none up
@@ -279,3 +280,36 @@ def test_the_arenas_curves_are_shaded_and_colored_smoothly():
     first = np.repeat(grouped[np.cumsum(counts) - counts], counts, axis=0)
     assert np.abs(grouped - first).max() < 1e-9
 
+
+def test_a_demolition_bursts_and_is_gone_in_time(renderer):
+    def burst(seconds):
+        demolition = Demolition(Team.ORANGE, (0.0, -900.0, 17.0), (0.0, 1.0, 0.0),
+                                (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0), seconds)
+        return renderer.draw(Scene(CAMERA, None, (), NO_PADS, demolitions=(demolition,)))
+
+    empty = renderer.draw(Scene(CAMERA, None, (), NO_PADS))
+    changed = [(burst(seconds) != empty).any(axis=2) for seconds in (0.1, 0.4, 0.9)]
+    assert changed[0].sum() > 500 and changed[1].sum() > 100 and changed[2].sum() > 10
+    # The fire is brighter than anything on the empty field, and it is out before the parts go.
+    assert burst(0.1).astype(int).sum(axis=2).max() > empty.astype(int).sum(axis=2).max() + 100
+    assert burst(0.9).astype(int).sum(axis=2).max() <= empty.astype(int).sum(axis=2).max() + 100
+    # The parts spread from where the car was.
+    columns = [np.nonzero(pixels)[1] for pixels in changed[1:]]
+    assert all(abs(np.median(found) - WIDTH / 2) < 40 for found in columns)
+    assert np.array_equal(burst(DEMOLITION_SECONDS), empty)
+    assert np.array_equal(burst(0.4), burst(0.4))
+
+
+@pytest.mark.parametrize("body", CarBody)
+def test_a_demolished_car_bursts_into_the_boxes_it_is_drawn_with(body):
+    shape = CAR_SHAPES[body]
+    whole, parts = _car_boxes(CAR[Team.BLUE], shape), _car_parts(CAR[Team.BLUE], shape)
+    pieces = [part for part in parts if not part.glows][:len(whole) + 3]
+    assert sum(np.prod(part.size) for part in pieces) == pytest.approx(
+        sum(np.prod(size) for _, size, _ in whole))
+    assert {part.offset[2:] + part.size[2:] for part in pieces[:4]} == {
+        whole[0][0][2:] + whole[0][1][2:]}
+    assert [part.offset for part in pieces[4:]] == [centre for centre, _, _ in whole[1:]]
+    assert all(part.direction[2] > 0 for part in pieces)
+    assert all(0 < part.seconds <= DEMOLITION_SECONDS for part in parts)
+    assert parts == _car_parts(CAR[Team.BLUE], shape)

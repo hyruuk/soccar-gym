@@ -1,5 +1,6 @@
 """The env: Gymnasium's contract, the match it plays, what it logs, and that a match replays."""
 
+import math
 import os
 import subprocess
 import sys
@@ -15,7 +16,8 @@ import soccar_gym  # noqa: F401  (registers Soccar-v0)
 from soccar_gym.arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
 from soccar_gym.controls import ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Button, analog_from_buttons
 from soccar_gym.env import TEAM_SIZES, SoccarEnv, observation_size, sample_fields
-from soccar_gym.match import COUNTDOWN_TICKS
+from soccar_gym.match import COUNTDOWN_TICKS, Car, Team
+from soccar_gym.renderer import DEMOLITION_SECONDS
 
 IDLE = np.zeros(BUTTON_COUNT, np.int8)
 
@@ -86,6 +88,37 @@ def test_ball_cam_switches_on_each_press_not_while_held():
         env.step(action)
         switches.append(env.sample()["ball_cam"])
     assert switches == [False, False, False, True]
+
+
+def test_a_demolished_car_bursts_where_it_was_last_whole_for_a_second_and_a_half():
+    env = SoccarEnv()
+    env.reset(seed=3)
+    for _ in range(COUNTDOWN_TICKS // 2):
+        env.step(IDLE)
+    # The bot's car stands ahead of the player's, which comes at it at full speed.
+    arena, view = env.unwrapped._simulation._arena, env.unwrapped._view
+    ahead = rs.Angle(math.pi / 2, 0, 0).as_rot_mat()
+    arena._rocketsim_cars[Car(Team.ORANGE, 1)].set_state(rs.CarState(pos=rs.Vec(0, -600, 17)))
+    arena._rocketsim_cars[Car(Team.BLUE, 1)].set_state(rs.CarState(
+        pos=rs.Vec(0, -1000, 17), vel=rs.Vec(0, 2290, 0), rot_mat=ahead, boost=100))
+    shown = []
+    for _ in range(120):
+        env.step(press(Button.THROTTLE, Button.BOOST))
+        shown.append(view.contents()[0].demolitions)
+    first = next(index for index, demolitions in enumerate(shown) if demolitions)
+    (burst,) = shown[first]
+    assert burst.team is Team.ORANGE and burst.seconds == 0
+    assert burst.position[:2] == pytest.approx((0, -600), abs=120)
+    steps = round(DEMOLITION_SECONDS * 60)
+    assert [len(demolitions) for demolitions in shown[first:first + steps + 5]] == (
+        [1] * steps + [0] * 5)
+    assert shown[first + 30][0].seconds == pytest.approx(0.5)
+    assert shown[first + 30][0].position == burst.position
+    # A new match starts with none.
+    env.step(IDLE)
+    arena._rocketsim_cars[Car(Team.ORANGE, 1)].set_state(rs.CarState(pos=rs.Vec(0, 0, 17)))
+    env.reset(seed=3)
+    assert view is not env.unwrapped._view or not env.unwrapped._view.contents()[0].demolitions
 
 
 @pytest.mark.parametrize("team_size", TEAM_SIZES)

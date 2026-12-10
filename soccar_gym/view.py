@@ -3,7 +3,8 @@ ball cam, and the frame it shows with the on-screen display over it, drawn from 
 (:mod:`soccar_gym.snapshot`).
 
 The camera moves only when the view is given a new snapshot, as far as the match moved on;
-drawing changes nothing. A notice (a LAN match paused, say) takes the place of the match's own
+drawing changes nothing. A car that a new snapshot shows demolished bursts where the snapshot
+before had it, and the burst plays on as the match moves on. A notice (a LAN match paused, say) takes the place of the match's own
 banner, and with no snapshot to show, a frame shows a notice alone.
 """
 
@@ -19,7 +20,7 @@ from .arena_geometry import HOMEMADE_ARENA_FOLDER, collision_mesh_files, read_co
 from .camera import CameraSettings, advance_rig, camera_view, start_rig
 from .hud import Hud, HudPainter, hud_for
 from .match import Car, CarBody, match_car_bodies
-from .renderer import CarPose, Renderer, Scene
+from .renderer import DEMOLITION_SECONDS, CarPose, Demolition, Renderer, Scene
 from .snapshot import Snapshot
 
 
@@ -56,6 +57,7 @@ class SoccarView:
         self._notice: Notice | None = None
         self._ball_cam, self._ball_cam_held = True, False
         self._frame: np.ndarray | None = None
+        self._demolitions: tuple[Demolition, ...] = ()
         if frame_size is not None:
             meshes = [read_collision_mesh_file(path)
                       for path in collision_mesh_files(HOMEMADE_ARENA_FOLDER)]
@@ -83,6 +85,7 @@ class SoccarView:
         self._ball_cam_held = False
         car = snapshot.car(self.car)
         self._rig = start_rig(car.position, car.forward, car.up, self._ball_cam)
+        self._demolitions = ()
         self._snapshot, self._notice, self._frame = snapshot, notice, None
 
     def show_notice(self, notice: Notice) -> None:
@@ -103,6 +106,12 @@ class SoccarView:
             self._rig = advance_rig(self._rig, car.position, car.forward, car.is_on_ground,
                                     snapshot.ball_in_play, self._ball_cam, seconds,
                                     self._camera_settings)
+            self._demolitions = tuple(
+                dataclasses.replace(demolition, seconds=demolition.seconds + seconds)
+                for demolition in self._demolitions
+                if demolition.seconds + seconds < DEMOLITION_SECONDS - 1e-9)
+        if self._snapshot is not None:
+            self._demolitions += self._demolished_since(self._snapshot, snapshot)
         self._snapshot, self._notice, self._frame = snapshot, notice, None
 
     def contents(self) -> tuple[Scene, Hud] | Notice:
@@ -147,6 +156,17 @@ class SoccarView:
             self._renderer.close()
             self._renderer = None
 
+    def _demolished_since(self, before: Snapshot, after: Snapshot) -> tuple[Demolition, ...]:
+        """The demolitions between two snapshots, each of the car as ``before`` has it: the
+        last that shows it whole."""
+        bodies = match_car_bodies(len(after.cars) // 2, self._car_bodies)
+        return tuple(
+            Demolition(was.car.team, tuple(was.position.tolist()), tuple(was.forward.tolist()),
+                       tuple(was.right.tolist()), tuple(was.up.tolist()),
+                       tuple(was.velocity.tolist()), 0.0, bodies[was.car])
+            for was, now in zip(before.cars, after.cars, strict=True)
+            if now.is_demolished and not was.is_demolished)
+
     def _scene(self) -> Scene:
         snapshot = self._snapshot
         ball = snapshot.ball_in_play
@@ -162,4 +182,4 @@ class SoccarView:
         axes = snapshot.ball
         return Scene(camera, None if ball is None else tuple(ball), cars, snapshot.pads_active,
                      (tuple(axes.forward.tolist()), tuple(axes.right.tolist()),
-                      tuple(axes.up.tolist())))
+                      tuple(axes.up.tolist())), self._demolitions)

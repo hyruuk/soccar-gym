@@ -6,12 +6,14 @@ and goal at negative y, orange's at positive y. The arena's curves are shaded sm
 colors run smoothly from one team's to the other's and from the walls into the ceiling, and the
 field's markings and the seams of the walls are drawn by the pixel, so they stay sharp at any
 distance. The meshes face the field, so from outside the arena its walls are not drawn, as in
-Rocket League. A frame depends on its :class:`Scene` alone, and is read back whole, once
-OpenGL has finished it, before :meth:`Renderer.draw` returns.
+Rocket League. A demolished car bursts into its parts (:class:`Demolition`). A frame depends on
+its :class:`Scene` alone, and is read back whole, once OpenGL has finished it, before
+:meth:`Renderer.draw` returns.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
 import sys
 from collections.abc import Callable, Sequence
@@ -49,6 +51,8 @@ BALL_PANEL = (0.55, 0.57, 0.62)
 SHADOW = (0.06, 0.15, 0.08)
 FLAME = {Team.BLUE: (0.45, 0.78, 1.00), Team.ORANGE: (1.00, 0.58, 0.16)}
 FLAME_CORE = (1.00, 0.97, 0.88)
+FIREBALL = ((1.00, 0.93, 0.72), (1.00, 0.50, 0.10))
+SPARK = ((1.00, 0.90, 0.45), (1.00, 0.55, 0.15))
 GOAL_FRAME = {Team.BLUE: (0.55, 0.75, 1.00), Team.ORANGE: (1.00, 0.75, 0.45)}
 PAD_BASE = (0.10, 0.22, 0.12)
 BOOST = {True: (1.00, 0.74, 0.12), False: (1.00, 0.86, 0.36)}
@@ -63,9 +67,18 @@ _CENTRE_CIRCLE, _GOAL_BOX_HALF_WIDTH, _GOAL_BOX_DEPTH = 1000.0, 1400.0, 620.0
 #: Edges that turn less than this are shaded smooth.
 _CREASE_DEGREES = 40.0
 
+#: How long a demolition shows, in seconds.
+DEMOLITION_SECONDS = 1.5
+_GRAVITY = 650.0
+#: How fast a demolished car's parts slow down, per second.
+_DRAG = 1.3
+#: A part nearer the camera than this (uu) is not drawn.
+_PART_TOO_NEAR = 160.0
+
 #: What a shape is drawn as: lit by the light; the arena, lit, with its markings, seams and
-#: haze; glowing, in its own color whatever the light; one flat color.
-_LIT, _ARENA, _GLOWING, _FLAT = range(4)
+#: haze; glowing, in its own color whatever the light; one flat color; a ball of fire, glowing
+#: and thinning toward its rim.
+_LIT, _ARENA, _GLOWING, _FLAT, _FIREBALL = range(5)
 
 _VERTEX_SHADER = """
 #version 330
@@ -96,7 +109,7 @@ in vec3 v_color;
 in vec3 v_world;
 out vec4 f_color;
 
-const int ARENA = 1, GLOWING = 2, FLAT = 3;
+const int ARENA = 1, GLOWING = 2, FLAT = 3, FIREBALL = 4;
 const float BACK_WALL_Y = %(back_wall_y)s, CEILING_Z = %(ceiling_z)s, WALL_TOP = %(wall_top)s;
 const float GOAL_HALF_WIDTH = %(goal_half_width)s, CENTRE_CIRCLE = %(centre_circle)s;
 const vec2 GOAL_BOX = vec2(%(goal_box_half_width)s, %(goal_box_depth)s);
@@ -137,6 +150,11 @@ void main() {
     float opacity = tint.a;
     if (kind == FLAT) {
         f_color = tint;
+        return;
+    }
+    if (kind == FIREBALL) {
+        float facing = abs(dot(normal, normalize(eye - v_world)));
+        f_color = vec4(color, opacity * facing * facing);
         return;
     }
     if (kind == GLOWING) {
@@ -240,12 +258,34 @@ CAR_SHAPES = {
 
 
 @dataclass(frozen=True)
+class Demolition:
+    """A car's demolition, ``seconds`` after it: a ball of fire where the car was, and the
+    car's parts (its body in four, its cabin, its wheels, shards and sparks) thrown off it,
+    turning, falling and shrinking away. It shows for :data:`DEMOLITION_SECONDS`.
+
+    :ivar position, forward, right, up: the car as it was last seen whole.
+    :ivar velocity: the car's velocity then, which its parts keep half of.
+    :ivar seconds: how long ago the car was demolished.
+    """
+
+    team: Team
+    position: tuple[float, float, float]
+    forward: tuple[float, float, float]
+    right: tuple[float, float, float]
+    up: tuple[float, float, float]
+    velocity: tuple[float, float, float]
+    seconds: float
+    body: CarBody = CarBody.OCTANE
+
+
+@dataclass(frozen=True)
 class Scene:
     """Everything a frame shows.
 
     :ivar ball_position: the ball, or None while it is out of play.
     :ivar pads_active: each boost pad, in the renderer's order: whether it can be picked up.
     :ivar ball_axes: the ball's forward, right and up directions, which turn its panels.
+    :ivar demolitions: the demolitions still showing.
     """
 
     camera: Camera
@@ -254,6 +294,7 @@ class Scene:
     pads_active: tuple[bool, ...]
     ball_axes: tuple[tuple[float, float, float], ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
                                                          (0.0, 0.0, 1.0))
+    demolitions: tuple[Demolition, ...] = ()
 
 
 class Renderer:
@@ -288,10 +329,11 @@ class Renderer:
             raise
         # Every shape is drawn once now, so that whatever a driver does on a shape's first draw
         # is over before any frame is asked for.
-        cars = tuple(CarPose(team, (0.0, 0.0, 17.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0),
-                             (0.0, 0.0, 1.0), boosting=True) for team in Team)
+        pose = ((0.0, 0.0, 17.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        cars = tuple(CarPose(team, *pose, boosting=True) for team in Team)
         self.draw(Scene(Camera((0.0, -1000.0, 300.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 110.0),
-                        (0.0, 0.0, 200.0), cars, (True,) * len(self._pads)))
+                        (0.0, 0.0, 200.0), cars, (True,) * len(self._pads),
+                        demolitions=(Demolition(Team.BLUE, *pose, (0.0, 0.0, 0.0), 0.1),)))
 
     def draw(self, scene: Scene) -> np.ndarray:
         """The frame of ``scene``: ``(height, width, 3)`` RGB bytes, top row first.
@@ -328,6 +370,11 @@ class Renderer:
             self._goal_frames = self._vertex_array(_goal_frames())
             self._ball = self._vertex_array(_sphere(_BALL_RADIUS, BALL, 3, BALL_PANEL))
             self._ball_shadow = self._vertex_array(_cylinder(_BALL_RADIUS, 0.0, SHADOW))
+            white = (1.0, 1.0, 1.0)
+            self._unit_box = self._vertex_array(_box((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), white))
+            self._unit_sphere = self._vertex_array(_sphere(1.0, white, 2))
+            self._parts = {(team, body): _car_parts(CAR[team], CAR_SHAPES[body])
+                           for team in Team for body in CarBody}
             self._cars = {(team, body): self._vertex_array(_car(CAR[team], CAR_SHAPES[body]))
                           for team in Team for body in CarBody}
             self._flames = {(team, body): self._vertex_array(_flame(FLAME[team], FLAME_CORE,
@@ -381,10 +428,64 @@ class Renderer:
                     self._render(self._cars[car.team, car.body], model)
                     if car.boosting:
                         self._render(self._flames[car.team, car.body], model, _GLOWING)
+            for demolition in scene.demolitions:
+                self._draw_parts(demolition, np.array(scene.camera.position))
+            # What glows is added to the frame, behind whatever stands in front of it.
+            context.enable(moderngl.BLEND)
+            context.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
+            self._framebuffer.depth_mask = False
+            for demolition in scene.demolitions:
+                self._draw_fire(demolition)
+            self._framebuffer.depth_mask = True
+            context.disable(moderngl.BLEND)
             context.copy_framebuffer(self._resolved, self._framebuffer)
             context.finish()
             pixels = self._resolved.read(components=3, alignment=1)
         return np.frombuffer(pixels, np.uint8).reshape(self.height, self.width, 3)[::-1].copy()
+
+    def _draw_parts(self, demolition: Demolition, eye: np.ndarray) -> None:
+        """The parts of a demolished car, where they have flown to, as seen from ``eye``."""
+        seconds = demolition.seconds
+        if not 0.0 <= seconds < DEMOLITION_SECONDS:
+            return
+        axes = np.column_stack([demolition.forward, demolition.right, demolition.up])
+        position, velocity = np.array(demolition.position), np.array(demolition.velocity)
+        travelled = (1.0 - math.exp(-_DRAG * seconds)) / _DRAG
+        fallen = np.array([0.0, 0.0, -0.5 * _GRAVITY * seconds * seconds])
+        for part in self._parts[demolition.team, demolition.body]:
+            age = seconds / part.seconds
+            if age >= 1.0:
+                continue
+            size = np.array(part.size) * (1.0 - _smoothstep(0.55, 1.0, age))
+            thrown = 0.5 * velocity + axes @ (np.array(part.direction) * part.speed)
+            place = position + axes @ np.array(part.offset) + thrown * travelled + fallen
+            reach = 0.5 * float(size.min())
+            place = np.clip(place, (-_SIDE_WALL_X + reach, -_GOAL_BACK_Y + reach, reach),
+                            (_SIDE_WALL_X - reach, _GOAL_BACK_Y - reach, _CEILING_Z - reach))
+            # A part right in front of the camera would fill the frame.
+            if np.linalg.norm(place - eye) < _PART_TOO_NEAR:
+                continue
+            model = np.eye(4)
+            model[:3, :3] = axes @ _turn(part.spin_axis, part.spin_rate * seconds) * size
+            model[:3, 3] = place
+            self._render(self._unit_box, model, _GLOWING if part.glows else _LIT,
+                         (*part.color, 1.0))
+
+    def _draw_fire(self, demolition: Demolition) -> None:
+        """The ball of fire of a demolition: a bright core that goes out first, in a wider
+        fire, both growing fast and then thinning away."""
+        seconds = demolition.seconds
+        centre = (np.array(demolition.position)
+                  + 0.25 * np.array(demolition.velocity) * min(seconds, 0.3))
+        for color, radius, grows, lasts in ((FIREBALL[1], 330.0, 0.30, 0.50),
+                                            (FIREBALL[0], 210.0, 0.16, 0.30)):
+            if not 0.0 <= seconds < lasts:
+                continue
+            grown = 1.0 - (1.0 - min(seconds / grows, 1.0)) ** 3
+            model = _translation(centre)
+            model[:3, :3] *= 45.0 + (radius - 45.0) * grown
+            self._render(self._unit_sphere, model, _FIREBALL,
+                         (*color, (1.0 - seconds / lasts) ** 1.5))
 
     def _vertex_array(self, vertices: np.ndarray) -> moderngl.VertexArray:
         buffer = self._context.buffer(vertices.astype("f4").tobytes())
@@ -394,7 +495,7 @@ class Renderer:
     def _render(self, vertex_array: moderngl.VertexArray, model: np.ndarray, kind: int = _LIT,
                 tint: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)) -> None:
         """Draw a shape placed by ``model``, as ``kind`` (:data:`_LIT` and the others); its
-        colors are multiplied by ``tint``."""
+        colors are multiplied by ``tint``, whose last number is how opaque it is."""
         if self._drawn_as != (kind, tint):
             self._program["kind"].value = kind
             self._program["tint"].value = tint
@@ -432,6 +533,18 @@ def _placement(position, forward, right, up) -> np.ndarray:
 #: Flat on the floor, straight under where it was: what a shadow is drawn with.
 _FLOORED = np.diag([1.0, 1.0, 0.0, 1.0])
 _FLOORED[2, 3] = 1.7
+
+
+def _turn(axis, angle: float) -> np.ndarray:
+    """The rotation by ``angle`` (radians) about the unit vector ``axis``."""
+    x, y, z = axis
+    cross = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    return np.eye(3) + math.sin(angle) * cross + (1.0 - math.cos(angle)) * cross @ cross
+
+
+def _smoothstep(start: float, end: float, value: float) -> float:
+    t = min(max((value - start) / (end - start), 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def _view(camera: Camera) -> np.ndarray:
@@ -579,14 +692,17 @@ def _box(center, size, color) -> np.ndarray:
     return np.concatenate(parts)
 
 
-def _car_boxes(color, shape: CarShape) -> list[tuple]:
+def _car_boxes(color, shape: CarShape, body_pieces: int = 1) -> list[tuple]:
     """A car of ``shape`` in its own axes, as boxes of centre, size and color. The body is the
     hitbox, reaching down over the wheels, which stand on the ground when the car rests; the
-    cabin sits on its back half."""
+    cabin sits on its back half. The body comes whole, or in ``body_pieces`` along and across."""
     (length, width, height), (offset_x, _, offset_z) = shape.hitbox_size, shape.hitbox_offset
     top = offset_z + height / 2
     bottom = max(offset_z - height / 2 - 9.4, 4.0 - shape.rest_z)
-    boxes = [((offset_x, 0.0, (top + bottom) / 2), (length, width, top - bottom), color)]
+    steps = (np.arange(body_pieces) + 0.5) / body_pieces - 0.5
+    boxes = [((offset_x + along * length, across * width, (top + bottom) / 2),
+              (length / body_pieces, width / body_pieces, top - bottom), color)
+             for along in steps for across in steps]
     boxes.append(((offset_x - 0.18 * length, 0.0, top + 6.0),
                   (0.46 * length, width - 20.0, 12.0), CAR_WINDOWS))
     boxes += [((x, side * (width / 2 - 7.0), radius - shape.rest_z),
@@ -598,6 +714,68 @@ def _car_boxes(color, shape: CarShape) -> list[tuple]:
 def _car(color, shape: CarShape) -> np.ndarray:
     """A car of ``shape`` in its own axes (:func:`_car_boxes`)."""
     return np.concatenate([_box(*box) for box in _car_boxes(color, shape)])
+
+
+@dataclass(frozen=True)
+class _Part:
+    """A part a demolished car bursts into, in the car's own axes: a box of ``size`` that
+    starts at ``offset``, is thrown along ``direction`` at ``speed`` (uu/s), turns about
+    ``spin_axis`` at ``spin_rate`` (radians a second) and is gone after ``seconds``."""
+
+    offset: tuple[float, float, float]
+    size: tuple[float, float, float]
+    color: tuple[float, float, float]
+    glows: bool
+    direction: tuple[float, float, float]
+    speed: float
+    spin_axis: tuple[float, float, float]
+    spin_rate: float
+    seconds: float
+
+
+def _car_parts(color, shape: CarShape) -> tuple[_Part, ...]:
+    """What a car of ``shape`` bursts into: the boxes it is drawn with, its body in four, each
+    thrown away from the car's middle and up off its wheels; shards of its color; and sparks.
+    How each flies is drawn from numbers that are the same on every machine."""
+    raw = b"".join(hashlib.sha256(str(index).encode()).digest() for index in range(64))
+    numbers = iter(np.frombuffer(raw, "<u4") / 2.0 ** 32)
+
+    def between(low: float, high: float) -> float:
+        return low + (high - low) * float(next(numbers))
+
+    def unit(vector) -> tuple[float, float, float]:
+        vector = np.asarray(vector, float)
+        return tuple((vector / np.linalg.norm(vector)).tolist())
+
+    def scattered(lift: float) -> tuple[float, float, float]:
+        return unit([between(-1.0, 1.0), between(-1.0, 1.0), between(-1.0, 1.0) + lift])
+
+    def spin() -> tuple[float, float, float]:
+        return unit([between(-1.0, 1.0), between(-1.0, 1.0), between(-1.0, 1.0) + 1e-3])
+
+    boxes = _car_boxes(color, shape, body_pieces=2)
+    middle = np.array((shape.hitbox_offset[0], 0.0, shape.hitbox_offset[2]))
+    half = np.array(shape.hitbox_size) / 2
+    parts = []
+    for centre, size, box_color in boxes:
+        away = np.array(centre) - middle
+        direction = unit(away / np.linalg.norm(away) + (0.0, 0.0, 0.9)
+                         + np.array(scattered(0.0)) * 0.3)
+        parts.append(_Part(centre, size, box_color, False, direction, between(380.0, 620.0),
+                           spin(), between(5.0, 11.0), between(1.1, DEMOLITION_SECONDS)))
+    darker = tuple(0.6 * channel for channel in color)
+    for index in range(10):
+        offset = tuple((middle + half * (between(-1, 1), between(-1, 1), between(-1, 1))).tolist())
+        size = (between(9.0, 18.0), between(9.0, 18.0), between(5.0, 12.0))
+        parts.append(_Part(offset, size, color if index % 2 else darker, False, scattered(0.8),
+                           between(500.0, 950.0), spin(), between(8.0, 16.0),
+                           between(0.8, 1.3)))
+    for index in range(14):
+        size = (between(5.0, 9.0),) * 3
+        parts.append(_Part(tuple(middle.tolist()), size, SPARK[index % 2], True, scattered(0.5),
+                           between(700.0, 1500.0), spin(), between(8.0, 16.0),
+                           between(0.35, 0.8)))
+    return tuple(parts)
 
 
 def _flame(color, core, shape: CarShape, segments: int = 16) -> np.ndarray:
