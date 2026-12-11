@@ -117,19 +117,30 @@ def test_unpacking_refuses_bytes_of_another_format_or_length():
         Snapshot.unpack(packed + b"\0")
 
 
+def _same_frames(one, other):
+    """Whether two frames are the same pixels; if not, the failure says how far apart."""
+    if np.array_equal(one, other):
+        return True
+    rows, columns = np.nonzero((one != other).any(axis=2))
+    pytest.fail(f"{len(rows)} of {one.shape[0] * one.shape[1]} pixels differ, in rows "
+                f"{rows.min()} to {rows.max()} and columns {columns.min()} to "
+                f"{columns.max()}; the largest difference is "
+                f"{np.abs(one.astype(int) - other.astype(int)).max()}")
+
+
 def test_a_view_drawing_unpacked_snapshots_shows_the_env_s_frames():
     env = _env(render=True)
     view = SoccarView(PLAYER, CameraSettings(), (WIDTH, HEIGHT), pad_spots())
     env.reset(seed=8)
     view.start(Snapshot.unpack(env._snapshot.pack()))
-    assert np.array_equal(view.frame(), env.render())
+    assert _same_frames(view.frame(), env.render())
     actions = _actions("digital", 8)
     for _ in range(400):
         action = next(actions)
         env.step(action)
         view.press_ball_cam(bool(action[Button.BALL_CAM]))
         view.advance(Snapshot.unpack(env._snapshot.pack()), 2 / TICKS_PER_SECOND)
-        assert np.array_equal(view.frame(), env.render())
+        assert _same_frames(view.frame(), env.render())
     view.close()
     env.close()
 

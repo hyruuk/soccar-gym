@@ -225,7 +225,7 @@ def install(packs: Iterable[Mapping[str, Any]], source: Source, folder: Path) ->
         if path.exists():       # A file of the player's own with that name: it stays.
             report.packs_left_out.append(f"{name}: {path} is there, and not from a fetch")
             continue
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")      # The same bytes everywhere.
         try:
             load_pack(path)
         except ScenarioFileError as error:
@@ -233,7 +233,7 @@ def install(packs: Iterable[Mapping[str, Any]], source: Source, folder: Path) ->
             report.packs_left_out.append(str(error))
             continue
         report.packs += 1
-    (folder / "README.txt").write_text(_readme(source), encoding="utf-8")
+    (folder / "README.txt").write_text(_readme(source), encoding="utf-8", newline="\n")
     return report
 
 

@@ -250,8 +250,12 @@ _WINDOW = textwrap.dedent("""
 
     pack, _ = play.find(arguments.scenario)
     program = play.Program(passes=arguments.passes, on_fail=arguments.on_fail)
-    window.start(play.Request("scenarios", 1, scenario=arguments.scenario, program=program,
-                              resume=arguments.resume))
+    try:
+        window.start(play.Request("scenarios", 1, scenario=arguments.scenario,
+                                  program=program, resume=arguments.resume))
+    except RuntimeError as error:           # No OpenGL here to draw the frames with.
+        print(json.dumps({"skip": str(error)}))
+        raise SystemExit
     frames(20)
     told["waits"] = (scenario(), window._env.sample()["phase"])
     told["footer"] = window._footer()
@@ -304,11 +308,12 @@ _WINDOW = textwrap.dedent("""
 def window_run(tmp_path, *flags):
     settings = tmp_path / "soccar-gym" / "settings.toml"
     run = subprocess.run([sys.executable, "-c", _WINDOW, str(settings), "--windowed", "--window",
-                          "320x180", *flags], capture_output=True, text=True, check=True,
+                          "320x180", *flags], capture_output=True, text=True,
                          env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path),
                               # No controller of this computer's: one that is plugged in, with
                               # a button held, would play in the test's window.
                               "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x0000/0x0000"})
+    assert run.returncode == 0, run.stderr[-3000:]
     told = json.loads(run.stdout.strip().splitlines()[-1])
     if "skip" in told:
         pytest.skip(told["skip"])

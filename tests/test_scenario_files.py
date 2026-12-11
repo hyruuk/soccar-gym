@@ -73,7 +73,8 @@ def test_a_pack_file_reads_into_its_scenarios(pack_file):
     pack = load_pack(pack_file)
     assert (pack.name, pack.title, pack.description) == ("two-shots", "Two shots",
                                                          "For the tests.")
-    assert pack.sha256 == hashlib.sha256(PACK.encode()).hexdigest()
+    # Of the file's bytes: its line ends are the platform's.
+    assert pack.sha256 == hashlib.sha256(pack_file.read_bytes()).hexdigest()
     first, second = pack.scenarios
     assert (first.name, first.title, first.instructions) == ("first", "First", "Score")
     assert (first.passes, first.fails) == (("goal",), ("ball_landed",))
