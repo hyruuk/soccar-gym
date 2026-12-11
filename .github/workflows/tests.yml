@@ -29,3 +29,5 @@ jobs:
       - run: uv run pytest
       - name: The play command installs and starts, as the README's get-started gives it
         run: uvx --from . soccar-play --help
+      - name: The bots command installs with the release of RLBot's pack it pins
+        run: uvx --from . soccar-bots --help

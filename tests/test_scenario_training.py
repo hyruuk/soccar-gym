@@ -256,7 +256,10 @@ def window_run(tmp_path, *flags):
     settings = tmp_path / "soccar-gym" / "settings.toml"
     run = subprocess.run([sys.executable, "-c", _WINDOW, str(settings), "--windowed", "--window",
                           "320x180", *flags], capture_output=True, text=True, check=True,
-                         env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path)})
+                         env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path),
+                              # No controller of this computer's: one that is plugged in, with
+                              # a button held, would play in the test's window.
+                              "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x0000/0x0000"})
     told = json.loads(run.stdout.strip().splitlines()[-1])
     if "skip" in told:
         pytest.skip(told["skip"])

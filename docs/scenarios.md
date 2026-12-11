@@ -133,7 +133,7 @@ speed = 500                        # along its nose; or velocity = [x, y, z]
 [scenario.cars.orange1]            # other cars are optional
 position = [0, 4000, 17]
 yaw = -90
-bot = "chaser"
+bot = "chaser"                     # or "beast", or a hosted bot: "rlbot:rlgym/nexto"
 
 [[scenario.gates]]                 # rings to pass through, in order
 position = [0, 1000, 400]

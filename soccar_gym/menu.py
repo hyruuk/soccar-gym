@@ -11,9 +11,11 @@ font. The settings it changes go to the ``save`` it is given at once.
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import os
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -25,6 +27,7 @@ import numpy as np
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
+from .bots import BOT_NAMES, DEFAULT_BOT, store  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import Button, InputMode  # noqa: E402
 from .hud import CLOCK_BOX, FONT_FILE, TEAM_COLORS, WHITE  # noqa: E402
@@ -35,7 +38,7 @@ from .scenarios.files import Pack, ScenarioFileError, load_pack, pack_files  # n
 from .scenarios.program import Program  # noqa: E402
 from .scenarios.progress import Progress  # noqa: E402
 from .settings import (BUTTON_LABELS, DEFAULT_BINDINGS, TEAM_SIZES, Bindings,  # noqa: E402
-                       PlaySettings, binding_label, seat_names)
+                       PlaySettings, binding_label, bot_seats, seat_names)
 
 #: The match lengths the menu offers, in seconds.
 MATCH_LENGTHS = (60.0, 120.0, 180.0, 300.0, 600.0)
@@ -81,6 +84,8 @@ class Request:
     :ivar server: the server to join, ``HOST:PORT``.
     :ivar seats: the seats players drive, for a LAN match.
     :ivar seat: the player's own seat, for a LAN match.
+    :ivar bots: for a match on this computer, the bot of each car that the chaser does not
+        drive: the car's name and the bot's spec.
     :ivar scenario: for ``scenarios``, the pack to play: its name, or its file.
     :ivar program: what of the pack to play, and what follows each attempt.
     :ivar resume: whether to go on with the pack's run that was left unfinished, if any.
@@ -93,6 +98,7 @@ class Request:
     seats: tuple[str, ...] = ()
     seat: str | None = None
     seed: int | None = None
+    bots: tuple[tuple[str, str], ...] = ()
     scenario: str | None = None
     program: Program = Program()
     resume: bool = False
@@ -447,13 +453,81 @@ def _match_rows(menu: Menu) -> list[Row]:
             Row("Match length", _clock(settings.seconds), adjust=length)]
 
 
-def solo_screen(menu: Menu) -> Screen:
-    def start() -> Request:
-        return Request("solo", menu.settings.team_size, menu.settings.seconds)
+#: Kilobyte, the community's bot whose skill is chosen, as a seat's choice names it.
+_KILOBYTE = f"rlbot:{store.KILOBYTE}"
 
-    return Screen("PLAY AGAINST BOTS", lambda: [
-        *_match_rows(menu), Row("Start", accept=start), Row("Back", accept=menu.pop)],
-        subtitle=lambda: "You drive blue's first car; bots drive the others")
+
+def bot_choices() -> tuple[list[tuple[str, str]], str]:
+    """The bots a seat can be given on this computer, each as its spec and its name: this
+    package's, then those of RLBot's fetched pack, by name. And a line that says how to get
+    more, empty when there is nothing to say."""
+    choices = [(name, name) for name in BOT_NAMES]
+    if importlib.util.find_spec("rlbot_flatbuffers") is None:
+        return choices, ""                              # No bot is hosted on this computer.
+    try:
+        packed = store.packed_bots(store.pack_path(store.store_path(), store.pinned_release()))
+    except store.StoreError:
+        return choices, "soccar-bots fetch adds the RLBot community's bots"
+    names = {}
+    for bot in packed:
+        if bot.run_command is not None:
+            names.setdefault(f"rlbot:{bot.agent_id}", bot.name)
+    if _KILOBYTE in names:
+        names[_KILOBYTE] = "Kilobyte"                   # Its bot.toml names it at one skill.
+    return choices + sorted(names.items(), key=lambda choice: choice[1].lower()), ""
+
+
+def _kilobyte_skill(spec: str) -> int:
+    """The skill a Kilobyte spec asks for; the strongest when it asks for none it can have."""
+    lowest, highest = store.KILOBYTE_SKILLS
+    skill = urllib.parse.parse_qs(spec.partition("?")[2]).get("skill", [""])[0]
+    return int(skill) if skill.isdecimal() and lowest <= int(skill) <= highest else highest
+
+
+def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]]) -> list[Row]:
+    """The rows that choose ``seat``'s bot: the bot, and Kilobyte's skill when it is the bot."""
+    spec = menu.settings.bots.get(seat, DEFAULT_BOT)
+    bot = spec.partition("?")[0]
+    names = dict(choices)
+    names.setdefault(bot, bot)                          # A bot the file names, as written.
+    specs = list(names)
+
+    def choose(new: str) -> None:
+        bots = {other: its for other, its in menu.settings.bots.items() if other != seat}
+        menu.change(bots=bots if new == DEFAULT_BOT else {**bots, seat: new})
+
+    rows = [Row(f"{seat} bot", names[bot],
+                adjust=lambda step: choose(specs[(specs.index(bot) + step) % len(specs)]))]
+    if bot == _KILOBYTE:
+        lowest, highest = store.KILOBYTE_SKILLS
+        skill = _kilobyte_skill(spec)
+        rank = store.kilobyte_launch(skill)[1].partition("[")[2].rstrip("]")
+
+        def adjust(step: int) -> None:
+            choose(f"{bot}?skill={(skill - lowest + step) % (highest - lowest + 1) + lowest}")
+
+        rows.append(Row(f"{seat} skill", f"{skill}: {rank or 'full strength'}", adjust=adjust))
+    return rows
+
+
+def solo_screen(menu: Menu) -> Screen:
+    choices, more = bot_choices()
+
+    def start() -> Request:
+        settings = menu.settings
+        return Request("solo", settings.team_size, settings.seconds, bots=tuple(
+            (seat, settings.bots[seat]) for seat in bot_seats(settings.team_size)
+            if seat in settings.bots))
+
+    def rows() -> list[Row]:
+        return [*_match_rows(menu),
+                *(row for seat in bot_seats(menu.settings.team_size)
+                  for row in _bot_rows(menu, seat, choices)),
+                *([Row(more, selectable=False)] if more else []),
+                Row("Start", accept=start), Row("Back", accept=menu.pop)]
+
+    return Screen("PLAY AGAINST BOTS", rows,
+                  subtitle=lambda: "You drive blue's first car; bots drive the others")
 
 
 #: What the training's rounds can be set to; None is round after round, without end.

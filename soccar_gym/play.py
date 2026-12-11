@@ -96,6 +96,8 @@ import pygame  # noqa: E402
 from pygame._sdl2 import controller as sdl_controller  # noqa: E402
 from pygame._sdl2.video import Renderer, Texture, Window  # noqa: E402
 
+from .bots.registry import KINDS  # noqa: E402
+from .bots.rlbot_launch import BotFailure  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import (BUTTON_COUNT, NO_CONTROLS, AnalogInput, Button, InputMode,  # noqa: E402
                        analog_from_buttons, buttons_from_action, controls_from_pad,
@@ -134,6 +136,11 @@ SMOOTHNESS_SECONDS = 10.0
 NEWS_SECONDS = 5.0
 #: How long the window waits for a server it starts to be ready, in seconds.
 HOST_START_SECONDS = 20.0
+#: How long a step waits for a hosted bot's answer (s): half of a step's time. A bot that has
+#: not answered by then leaves its car on its latest controls for the step.
+BOT_WAIT_SECONDS = 0.008
+#: The kinds of bots that are hosted: other people's, written for RLBot.
+HOSTED_KINDS = KINDS[1:]
 #: In training, an attempt's end stays up this long before the next attempt starts.
 BETWEEN_ATTEMPTS_SECONDS = 1.5
 #: Training's keys and controller buttons: start the attempt over, the next scenario, the one
@@ -559,11 +566,15 @@ class PlayWindow:
         """Start the match ``request`` asks for.
 
         :raises ConnectionError, JoinRefused: a LAN match could not be joined or hosted.
+        :raises ValueError, BotFailure: a bot the match names is none this computer has, or
+            its program did not come.
         """
         session = self._session()
         size = session.frame_size(self._screen)
         lan: dict[str, Any] = {}
+        named: dict[str, str] = {}
         run, first = None, {"seed": request.seed}
+        bots = dict(request.bots)
         if request.kind == "scenarios":
             pack, only = find(request.scenario)
             program = request.program
@@ -574,6 +585,9 @@ class PlayWindow:
             lan = {"scenario": str(pack.path),
                    "attempt_start": getattr(self._flags, "attempt_start", None) or "input"}
             first = {"seed": run.seed, "options": {"scenario": run.current}}
+            # The bots a scenario names, for the bodies below; the env takes them from the pack.
+            named = {car.name: start.bot for scenario in pack.scenarios
+                     for car, start in scenario.cars.items() if start.bot is not None}
         elif request.kind == "host":
             self._host = HostedServer()
             lan = {"server": f"127.0.0.1:{self._host.port}", "seats": list(request.seats),
@@ -581,13 +595,18 @@ class PlayWindow:
         elif request.kind == "join":
             lan = {"server": request.server, "seats": list(request.seats),
                    "seat": request.seat}
+        # The community's bots were trained in an Octane, and drive one here.
+        octanes = {car: "octane" for car, bot in {**named, **bots}.items()
+                   if bot.partition(":")[0] in HOSTED_KINDS}
         try:
             env = SoccarEnv(render_mode="rgb_array", render_width=size[0],
                             render_height=size[1], camera=dataclasses.asdict(session.camera),
                             input_mode=session.input_mode.value,
                             controller=dataclasses.asdict(session.controller),
                             team_size=request.team_size,
-                            match_seconds=request.seconds, **lan)
+                            match_seconds=request.seconds, bots=bots,
+                            car_bodies=octanes,
+                            bot_wait_seconds=BOT_WAIT_SECONDS, on_bot_failure="chaser", **lan)
             try:
                 env.reset(**first)
             except BaseException:
@@ -680,8 +699,8 @@ class PlayWindow:
             return True
         try:
             self.start(request)
-        except (ConnectionError, JoinRefused, ValueError) as error:
-            self.menu.message = str(error)
+        except (ConnectionError, JoinRefused, ValueError, BotFailure) as error:
+            self.menu.message = str(error).splitlines()[0]
         return False
 
     def _handle_in_match(self, event: pygame.event.Event) -> bool:
@@ -705,12 +724,12 @@ class PlayWindow:
             try:
                 self._env.reset()
                 self._playing = True
-            except (ConnectionError, JoinRefused) as error:
+            except (ConnectionError, JoinRefused, BotFailure) as error:
                 print(f"soccar-play: {error}", file=sys.stderr)
                 if self._experiment:
                     return True
                 self.leave()
-                self.menu.message = str(error)
+                self.menu.message = str(error).splitlines()[0]
         return False
 
     # Training
@@ -1011,6 +1030,13 @@ def parser() -> argparse.ArgumentParser:
                                                                "Starts a match at once")
     parser.add_argument("--no-menu", action="store_true",
                         help="start a match against bots at once")
+    parser.add_argument("--bot", action="append", default=[], type=_bot, metavar="CAR=BOT",
+                        help="the bot that drives a car, such as orange1=beast, "
+                             "orange1=rlbot:rlgym/nexto for a bot of RLBot's pack (soccar-bots "
+                             "fetch, then soccar-bots list) or "
+                             "orange1=rlbot:SubparNova/KilobyteReduced?skill=7; give it once "
+                             "for each car. A car without one gets the chaser. Starts a match "
+                             "at once")
     session = parser.add_argument_group("settings", "the settings file, and experiment mode")
     session.add_argument("--settings", type=Path, metavar="FILE",
                          help=f"the settings file to use (default {settings_path()})")
@@ -1110,6 +1136,13 @@ def _list_controllers() -> None:
     pygame.quit()
 
 
+def _bot(text: str) -> tuple[str, str]:
+    car, equals, bot = text.partition("=")
+    if not equals or not car or not bot:
+        raise argparse.ArgumentTypeError(f"{text!r}: a car and its bot, such as orange1=beast")
+    return car, bot
+
+
 def _list_scenarios() -> None:
     for name, path in pack_files().items():
         try:
@@ -1135,6 +1168,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         flags_parser.error("--seat and --seats: only with --join")
     if arguments.scenario is not None and arguments.join is not None:
         flags_parser.error("--scenario: scenarios are played on this computer, not with --join")
+    if arguments.join is not None and arguments.bot:
+        flags_parser.error("--bot: in a LAN match the server's bots drive the cars no player "
+                           "has")
     if arguments.join is not None and arguments.seed is not None:
         flags_parser.error("--seed: a LAN match takes the server's seeds (soccar-server "
                            "--seed)")
@@ -1180,13 +1216,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                           scenario=arguments.scenario, program=program,
                           resume=arguments.resume)
     elif (experiment or arguments.no_menu or arguments.team_size is not None
-          or arguments.seconds is not None or arguments.seed is not None):
-        request = Request("solo", team_size, seconds, seed=arguments.seed)
+          or arguments.seconds is not None or arguments.seed is not None or arguments.bot):
+        request = Request("solo", team_size, seconds, seed=arguments.seed,
+                          bots=tuple(arguments.bot))
     window = PlayWindow(settings, arguments, None if experiment else settings_file, experiment)
     try:
         try:
             window.run(request)
-        except (ConnectionError, JoinRefused, ValueError) as error:
+        except (ConnectionError, JoinRefused, ValueError, BotFailure) as error:
             flags_parser.exit(1, f"soccar-play: {error}\n")
     finally:
         window.close()

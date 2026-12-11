@@ -9,6 +9,10 @@ reads the match (:class:`BotView`) and gives its car's controls.
 - ``"beast"``: Beast from the East, a bot of the RLBot community by NicEastvillage
   (:mod:`soccar_gym.bots.beast`, MIT licence). It dodges into its shots, clears, saves,
   carries the ball and collects boost. It plays for itself: with teammates, it does not rotate.
+
+A match can also name a bot that this package does not hold, one of RLBot's pack or any bot
+written for RLBot, whose program then runs beside the match
+(:mod:`soccar_gym.bots.registry`).
 """
 
 from __future__ import annotations
@@ -23,6 +27,9 @@ from ..match import Car, MatchState
 #: The bots a match can name, and the one that drives a car when it names none.
 BOT_NAMES = ("chaser", "beast")
 DEFAULT_BOT = "chaser"
+#: What a match can do with a car whose hosted bot's program has failed: raise the failure,
+#: leave the car idle, or hand it to the chaser.
+BOT_FAILURE_POLICIES = ("raise", "idle", "chaser")
 
 
 @dataclass(frozen=True)
@@ -42,6 +49,8 @@ class BotView:
     :ivar ticks_per_second, ticks_per_step: the match's tick rates.
     :ivar predict_ball: the ball's coming states, ``predict_ball(count, ticks_apart)``, with
         nothing but the arena in its way.
+    :ivar physics_tick: the ticks physics has run for, which a countdown holds still; RocketSim
+        dates a car's latest ball hit by it (``CarState.ball_hit_info``).
     """
 
     cars: tuple[Car, ...]
@@ -56,6 +65,7 @@ class BotView:
     ticks_per_second: int
     ticks_per_step: int
     predict_ball: Callable[[int, int], list]
+    physics_tick: int
 
     @property
     def seconds(self) -> float:

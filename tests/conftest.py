@@ -13,7 +13,8 @@ def homemade_arena_loaded():
 
 @pytest.fixture(autouse=True)
 def settings_kept_apart(tmp_path, monkeypatch):
-    """No test reads or writes the player's own settings file."""
+    """No test reads or writes the player's own settings file, or the bots they fetched."""
     for name in ("XDG_CONFIG_HOME", "APPDATA"):
         monkeypatch.setenv(name, str(tmp_path / "config"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SOCCAR_GYM_BOTS", str(tmp_path / "bots"))

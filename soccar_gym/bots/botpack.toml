@@ -1,0 +1,32 @@
+# The release of RLBot's official pack of bots that soccar-gym fetches, with what the pack's
+# bots need to run, as RLBot installs them: for each platform, the archives that are unpacked
+# into one folder. A size is in bytes. A SHA-256 is GitHub's digest of the release's file;
+# fetching checks it.
+tag = "r-60"
+
+# The pack (https://github.com/RLBot/botpack): every bot in it prebuilt.
+[[archives.linux-x86_64]]
+name = "RLBot's pack"
+url = "https://github.com/RLBot/botpack/releases/download/r-60/botpack_x86_64-linux.tar.xz"
+size = 1049951672
+sha256 = "f7c2459b3b060e5e5736c7364d2edaac1ac2ae4753bdaaaff1c455f5b92a976d"
+
+# PyTorch's libraries (https://github.com/VirxEC/pytorch-archive), which the pack's C++ bots
+# load: RLBot installs them with the pack, as its dependency.
+[[archives.linux-x86_64]]
+name = "PyTorch's libraries"
+url = "https://github.com/VirxEC/pytorch-archive/releases/download/r-1/botpack_x86_64-linux.tar.xz"
+size = 110488684
+sha256 = "151319d9f9c9fa432f29e30677a5eb9585577ab1aa2a3d1dd96894ffa131cb61"
+
+[[archives.windows-x86_64]]
+name = "RLBot's pack"
+url = "https://github.com/RLBot/botpack/releases/download/r-60/botpack_x86_64-windows.tar.xz"
+size = 935562248
+sha256 = "997ba7e899ce65898f3aa39ebae7b921c7b7a6814fe744de800e27c0345905b8"
+
+[[archives.windows-x86_64]]
+name = "PyTorch's libraries"
+url = "https://github.com/VirxEC/pytorch-archive/releases/download/r-1/botpack_x86_64-windows.tar.xz"
+size = 104955608
+sha256 = "ac228f5b25bb0caa4c8c378aeaa7ee5d9073c5d65945ac4c6f2ead6deae2aa05"

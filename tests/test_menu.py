@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from soccar_gym.bots import store
 from soccar_gym.controls import Button, InputMode
 from soccar_gym.lan.protocol import Announcement, RoomStatus, Setup
 from soccar_gym.menu import (Command, Menu, MenuPainter, Request, ServerFinder,
@@ -75,6 +76,86 @@ def test_a_match_against_bots_takes_the_team_size_and_length_chosen_and_saves_th
     assert (value(menu, "Team size"), value(menu, "Match length")) == ("2v2", "3:00")
     assert choose(menu, "Start") == Request("solo", 2, 180.0)
     assert (saved[-1].team_size, saved[-1].seconds) == (2, 180.0)
+
+
+def adjust(menu, label, command):
+    """Select the row whose label starts with ``label`` and press left or right on it."""
+    rows = menu.view().rows
+    menu.select(next(i for i, row in enumerate(rows) if row.label.startswith(label)))
+    menu.command(command)
+
+
+def test_each_car_a_bot_drives_has_its_own_bot_which_is_saved(saved):
+    menu = make_menu(saved)
+    choose(menu, "Play against bots")
+    labels = [row.label for row in menu.view().rows]
+    assert labels[:3] == ["Team size", "Match length", "orange1 bot"]
+    assert labels[-2:] == ["Start", "Back"] and value(menu, "orange1 bot") == "chaser"
+    adjust(menu, "orange1 bot", Command.RIGHT)
+    assert value(menu, "orange1 bot") == "beast" and saved[-1].bots == {"orange1": "beast"}
+    assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", "beast"),))
+    adjust(menu, "Team size", Command.RIGHT)
+    assert [row.label for row in menu.view().rows if row.label.endswith(" bot")] == [
+        "orange1 bot", "orange2 bot", "blue2 bot"]
+    adjust(menu, "blue2 bot", Command.RIGHT)
+    adjust(menu, "orange1 bot", Command.LEFT)             # Back to the chaser: nothing to keep.
+    assert saved[-1].bots == {"blue2": "beast"}
+    assert choose(menu, "Start") == Request("solo", 2, 300.0, bots=(("blue2", "beast"),))
+    adjust(menu, "Team size", Command.LEFT)               # A 1v1 has no blue2.
+    assert choose(menu, "Start") == Request("solo", 1, 300.0)
+    assert saved[-1].bots == {"blue2": "beast"}           # It is kept for the next 2v2.
+
+
+def test_the_fetched_packs_bots_are_offered_and_kilobyte_at_a_skill(saved):
+    pytest.importorskip("rlbot_flatbuffers")
+    menu = make_menu(saved)
+    choose(menu, "Play against bots")
+    lines = [row.label for row in menu.view().rows if not row.selectable]
+    assert lines == ["soccar-bots fetch adds the RLBot community's bots"]
+    pack = store.pack_path(store.store_path(), store.pinned_release())
+    for folder, agent_id, name in (("Nexto", "rlgym/nexto", "Nexto"),
+                                   ("Kilobyte", store.KILOBYTE, "Kilobyte[Champ I]"),
+                                   ("Elsewhere", "ann/elsewhere", "Not for this platform")):
+        (pack / folder).mkdir(parents=True)
+        command = ("" if folder == "Elsewhere"
+                   else "run_command = 'bot'\nrun_command_linux = 'bot'\n")
+        (pack / folder / "bot.toml").write_text(
+            f"[settings]\nagent_id = '{agent_id}'\nname = '{name}'\n{command}")
+    menu = make_menu(saved)
+    choose(menu, "Play against bots")
+    assert all(row.selectable for row in menu.view().rows)
+    offered = []
+    for _ in range(5):
+        offered.append(value(menu, "orange1 bot"))
+        adjust(menu, "orange1 bot", Command.RIGHT)
+    assert offered == ["chaser", "beast", "Kilobyte", "Nexto", "chaser"]
+    adjust(menu, "orange1 bot", Command.RIGHT)            # From beast, where that left it.
+    assert value(menu, "orange1 bot") == "Kilobyte"
+    assert value(menu, "orange1 skill") == "22: full strength"
+    adjust(menu, "orange1 skill", Command.LEFT)
+    assert value(menu, "orange1 skill") == "21: Grand Champion III"
+    adjust(menu, "orange1 skill", Command.RIGHT)
+    adjust(menu, "orange1 skill", Command.RIGHT)
+    assert value(menu, "orange1 skill") == "1: Bronze I"
+    assert saved[-1].bots == {"orange1": f"rlbot:{store.KILOBYTE}?skill=1"}
+    assert choose(menu, "Start") == Request(
+        "solo", 1, 300.0, bots=(("orange1", f"rlbot:{store.KILOBYTE}?skill=1"),))
+    adjust(menu, "orange1 bot", Command.RIGHT)
+    assert value(menu, "orange1 bot") == "Nexto"
+    assert saved[-1].bots == {"orange1": "rlbot:rlgym/nexto"}
+    assert "orange1 skill" not in [row.label for row in menu.view().rows]
+
+
+def test_a_bot_the_settings_file_names_is_kept_as_written(saved):
+    written = PlaySettings(bots={"orange1": "file:/bots/mine/bot.toml",
+                                 "orange2": f"rlbot:{store.KILOBYTE}?skill=many"})
+    menu = make_menu(saved, written)
+    choose(menu, "Play against bots")
+    assert value(menu, "orange1 bot") == "file:/bots/mine/bot.toml"
+    assert choose(menu, "Start") == Request(
+        "solo", 1, 300.0, bots=(("orange1", "file:/bots/mine/bot.toml"),))
+    adjust(menu, "orange1 bot", Command.RIGHT)            # On to the chaser, the first.
+    assert value(menu, "orange1 bot") == "chaser" and "orange1" not in saved[-1].bots
 
 
 def test_hosting_takes_the_players_and_the_hosts_car(saved):

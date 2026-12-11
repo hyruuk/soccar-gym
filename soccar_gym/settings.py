@@ -33,6 +33,10 @@ The file is TOML, in sections; a setting left out keeps its default::
     team_size = 1
     seconds = 300.0
 
+    [bots]                     # the bot of each car that the chaser does not drive
+    orange1 = "rlbot:SubparNova/KilobyteReduced?skill=7"
+    blue2 = "beast"
+
 A binding is ``key:NAME``, a key by pygame's name for it (``key:w``, ``key:left shift``,
 ``key:space``); ``mouse:left``, ``mouse:middle`` or ``mouse:right``; or ``pad:NAME``, a
 controller button: ``a``, ``b``, ``x``, ``y``, ``back``, ``start``, ``leftstick``,
@@ -61,6 +65,8 @@ from .camera import CameraSettings  # noqa: E402
 from .controls import Button, ControllerSettings, InputMode  # noqa: E402
 
 TEAM_SIZES = (1, 2, 3)
+#: The cars a bot can drive in a match against bots: every car but the player's, blue1.
+BOT_SEATS = ("orange1", "orange2", "orange3", "blue2", "blue3")
 #: The tallest frame "auto" draws in fullscreen: taller ones take longer than a step to draw
 #: and read back on a laptop's graphics, and the screen scales them up.
 AUTO_MAX_HEIGHT = 1080
@@ -264,6 +270,9 @@ class PlaySettings:
     :ivar bindings: what holds each of the car's buttons.
     :ivar team_size: the cars a team, of the match the start menu sets up.
     :ivar seconds: the regulation time of the match the start menu sets up.
+    :ivar bots: the bot of each car of a match against bots that the chaser does not drive,
+        by the car's name: a spec (:mod:`soccar_gym.bots.registry`), kept as written, since
+        whether this computer has the bot is found out when a match starts.
     :raises ValueError: a setting out of its range.
     """
 
@@ -277,8 +286,17 @@ class PlaySettings:
     bindings: Bindings = field(default_factory=Bindings)
     team_size: int = 1
     seconds: float = 300.0
+    bots: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.bots, Mapping):
+            raise ValueError(f"bots {self.bots!r}: a bot for each car, by the car's name")
+        for seat, bot in self.bots.items():
+            if seat not in BOT_SEATS:
+                raise ValueError(f"bots {seat!r}: a car a bot drives, one of "
+                                 f"{', '.join(BOT_SEATS)}")
+            if not isinstance(bot, str) or not bot:
+                raise ValueError(f"bots {seat} {bot!r}: a bot's name, such as \"beast\"")
         for name in ("fullscreen", "vsync"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} {getattr(self, name)!r}: true or false")
@@ -352,6 +370,7 @@ _SECTIONS = {
     "camera": tuple(f.name for f in dataclasses.fields(CameraSettings)),
     "bindings": tuple(button.name.lower() for button in Button),
     "match": ("team_size", "seconds"),
+    "bots": BOT_SEATS,
 }
 
 
@@ -403,6 +422,7 @@ def settings_from_record(record: Mapping[str, Any]) -> PlaySettings:
         bindings[Button[name.upper()]] = tuple(value)
     changes["bindings"] = Bindings(bindings)
     changes.update(sections["match"])
+    changes["bots"] = dict(sections["bots"])
     return dataclasses.replace(defaults, **changes)
 
 
@@ -437,6 +457,7 @@ def settings_text(settings: PlaySettings) -> str:
                    for f in dataclasses.fields(CameraSettings)},
         "bindings": {button.name.lower(): settings.bindings[button] for button in Button},
         "match": {"team_size": settings.team_size, "seconds": float(settings.seconds)},
+        "bots": dict(settings.bots),
     }
     lines = ["# soccar-play's settings, written by its menu. Edit them here or there; a",
              "# setting left out keeps its default. Flags on the command line override them",
@@ -444,6 +465,13 @@ def settings_text(settings: PlaySettings) -> str:
     for name, values in sections.items():
         lines += ["", f"[{name}]"] + [f"{key} = {toml(value)}" for key, value in values.items()]
     return "\n".join(lines) + "\n"
+
+
+def bot_seats(team_size: int) -> tuple[str, ...]:
+    """The cars bots drive in a match against bots of ``team_size`` cars a team: the
+    opponents, then the player's teammates."""
+    return (*(f"orange{number}" for number in range(1, team_size + 1)),
+            *(f"blue{number}" for number in range(2, team_size + 1)))
 
 
 def seat_names(team_size: int, players: int) -> tuple[str, ...]:

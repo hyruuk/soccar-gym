@@ -21,9 +21,17 @@ dependencies = [
     "pygame-ce",
 ]
 
+[project.optional-dependencies]
+# Hosting the community's RLBot bots (soccar_gym.bots.rlbot_host). RLBot's messages ship as
+# wheels for these platforms only: there is none for a Mac.
+rlbot = [
+    "rlbot_flatbuffers~=0.19.0; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+]
+
 [project.scripts]
 soccar-play = "soccar_gym.play:main"
 soccar-server = "soccar_gym.lan.server:main"
+soccar-bots = "soccar_gym.bots.cli:main"
 
 [project.urls]
 Repository = "https://github.com/hyruuk/soccar-gym"
@@ -36,11 +44,17 @@ packages = ["soccar_gym", "soccar_gym.lan", "soccar_gym.bots", "soccar_gym.bots.
 
 [tool.setuptools.package-data]
 soccar_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
-                 "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md"]
+                 "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md",
+                 "bots/botpack.toml"]
 "soccar_gym.scenarios" = ["packs/*.toml"]
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = [
+    "pytest",
+    "ruff",
+    # RLBot's own Python interface: the bot the host's tests play against is written on it.
+    "rlbot==2.0.0b58; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

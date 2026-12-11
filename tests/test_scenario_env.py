@@ -202,6 +202,56 @@ def test_a_pack_that_does_not_fit_the_match_is_refused_when_the_env_is_made(tmp_
         SoccarEnv(scenario=str(path), team_size=2)
 
 
+_KEEPER = ('[[scenario]]\nname = "keeper"\npasses = ["goal"]\nfails = ["conceded"]\n'
+           'time_limit = 4\n[scenario.ball]\nposition = [0, 1000, 93.15]\n'
+           '[scenario.cars.blue1]\nposition = [0, -500, 17]\nyaw = 90\n'
+           '[scenario.cars.orange1]\nposition = [0, 4500, 17]\nyaw = -90\nbot = "beast"\n')
+
+
+def test_a_scenarios_car_is_driven_by_the_bot_its_file_names_unless_the_env_names_one(tmp_path):
+    path = tmp_path / "duel.toml"
+    path.write_text(_KEEPER)
+    env = SoccarEnv(scenario=str(path), attempt_start="now")
+    provenance = env.provenance()
+    assert provenance["scenarios"]["bots"] == {"keeper": {"orange1": "beast"}}
+    assert provenance["replay"] == "seed and actions"
+    env.reset(seed=0)
+    play(env, IDLE, 60)
+    beasts = env.sample()
+    assert beasts["orange1_returned_throttle"] != 0 and beasts["orange1_bot_event"] == ""
+
+    chosen = SoccarEnv(scenario=str(path), attempt_start="now", bots={"orange1": "chaser"})
+    assert chosen.provenance()["scenarios"]["bots"] == {}
+    chosen.reset(seed=0)
+    play(chosen, IDLE, 60)
+    assert chosen.sample()["orange1_y"] != beasts["orange1_y"]
+
+
+def test_an_attempt_replays_from_the_controls_its_bots_returned(tmp_path):
+    path = tmp_path / "duel.toml"
+    path.write_text(_KEEPER)
+    actions = np.random.default_rng(3).integers(0, 2, (240, BUTTON_COUNT), dtype=np.int8)
+
+    def played(env):
+        samples = []
+        observations = [env.reset(seed=5)[0]]
+        for action in actions:
+            observation, _, terminated, _, _ = env.step(action)
+            observations.append(observation)
+            samples.append(env.sample())
+            if terminated:
+                break
+        return np.array(observations), samples
+
+    observations, samples = played(SoccarEnv(scenario=str(path), attempt_start="now"))
+    # Another bot at orange1's wheel would play another attempt: the record replaces it.
+    replaying = SoccarEnv(scenario=str(path), attempt_start="now", bots={"orange1": "chaser"})
+    assert not np.array_equal(played(replaying)[0], observations)
+    replaying.replay_bots_from(samples)
+    replayed, replayed_samples = played(replaying)
+    assert np.array_equal(replayed, observations) and replayed_samples == samples
+
+
 _ATTEMPT_DIGEST = textwrap.dedent("""
     import hashlib
     import numpy as np
