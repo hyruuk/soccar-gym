@@ -135,6 +135,7 @@ def test_a_reference_to_nothing_is_refused(reference, problem):
     ('title = "First"', 'title = "First"\ndifficulty = 3', r"has no \['difficulty'\]"),
     ("radius = 200", "radius = -1", "scenario second: .*radius"),
     ("time_limit = 6", "time_limit = true", "time_limit: seconds, or false"),
+    ("time_limit = 6", "time_limit = 6\nball_cam = 0", "scenario first: ball_cam is true or"),
     ('name = "second"', 'name = "first"', r"scenarios \['first'\] are there twice"),
     ("[scenario.ball]\nposition = [100, 2000, 300]", "[scenario.ball]\nposition = [100, 2000]",
      "scenario first: .*position"),

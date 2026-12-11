@@ -116,6 +116,17 @@ def test_a_scenario_without_a_ball_shows_none_and_ball_cam_looks_at_the_next_gat
     assert view_of(OPEN_GOAL).contents()[0].ball_position == (0.0, 4000.0, 93.15)
 
 
+def test_a_scenario_starts_on_ball_cam_unless_it_says_car_cam():
+    on_the_roof = Scenario("roof", ball=BallStart((0.0, 2515.0, 150.0)), cars=CAR,
+                           passes=("goal",), ball_cam=False)
+    view = view_of(on_the_roof)
+    assert not view.ball_cam and view_of(OPEN_GOAL).ball_cam
+    # Car cam looks where the car faces: at orange's goal, not up at the ball on its roof.
+    assert view.contents()[0].camera.forward[1] > 0.99
+    view.press_ball_cam(True)
+    assert view.ball_cam
+
+
 @pytest.fixture(scope="module")
 def renderer():
     meshes = [read_collision_mesh_file(path)

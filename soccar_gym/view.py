@@ -80,8 +80,9 @@ class SoccarView:
         return self._ball_cam
 
     def start(self, snapshot: Snapshot, notice: Notice | None = None) -> None:
-        """Settle the camera behind the car, on ball cam, at a match's first snapshot."""
-        self._ball_cam = True
+        """Settle the camera behind the car at a match's first snapshot: on ball cam, unless
+        it is an attempt at a scenario that starts on car cam."""
+        self._ball_cam = snapshot.scenario is None or snapshot.scenario.scenario.ball_cam
         self._ball_cam_held = False
         car = snapshot.car(self.car)
         self._rig = start_rig(car.position, car.forward, car.up, self._ball_cam)

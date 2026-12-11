@@ -1,0 +1,181 @@
+# The second pack: the mechanics that guides to playing well teach after the basics, in the
+# order of the ranks they teach them at (Silver to Diamond).
+# Lengths in uu, speeds in uu/s, angles in degrees; yaw 90 faces orange's goal (+y).
+
+[pack]
+title = "Mechanics"
+description = "Power shot, wall, half-flip, fast aerial, wavedash, carry, catch, flick, speed flip."
+
+[[scenario]]
+name = "power-shot"
+title = "Power shot"
+instructions = "No boost: flip into the ball to hit it hard, and score"
+passes = ["goal"]
+time_limit = 4.5
+boost = 0
+unlimited_boost = false
+
+[scenario.ball]
+position = [0, 1500, 93.15]
+
+[scenario.cars.blue1]
+position = [0, -1500, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "wall-touch"
+title = "Up the wall"
+instructions = "Drive up the wall and touch the ball from it"
+passes = ["wall_touch"]
+time_limit = 8
+
+[scenario.ball]
+position = [3990, 800, 750]
+
+[scenario.cars.blue1]
+position = [1500, -1200, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "half-flip"
+title = "Half-flip"
+instructions = "Reverse, flip back, push forward to cancel, roll upright"
+passes = ["half_flip"]
+time_limit = 6
+ball = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = -90
+
+
+[[scenario]]
+name = "fast-aerial"
+title = "Fast aerial"
+instructions = "Jump, pull up, boost, jump again: reach the ball in time"
+passes = ["fast_aerial"]
+time_limit = 3
+
+[scenario.ball]
+position = [0, 1000, 1300]
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "wavedash"
+title = "Wavedash"
+instructions = "Hop, nose up, dodge forward as the wheels come down"
+passes = ["wavedash"]
+time_limit = 6
+ball = false
+
+[scenario.cars.blue1]
+position = [0, -2000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "carry"
+title = "Carry"
+instructions = "Carry the ball through the rings: never let it drop"
+passes = ["gates"]
+fails = ["ball_landed"]
+time_limit = 12
+boost = 0
+unlimited_boost = false
+ball_cam = false
+
+[scenario.ball]
+position = [0, -3485, 150]
+velocity = [0, 600, 0]
+
+[scenario.cars.blue1]
+position = [0, -3500, 17]
+yaw = 90
+speed = 600
+
+[[scenario.gates]]
+position = [0, -1500, 150]
+radius = 300
+
+[[scenario.gates]]
+position = [0, 0, 150]
+radius = 300
+
+[[scenario.gates]]
+position = [0, 1500, 150]
+radius = 300
+
+
+[[scenario]]
+name = "catch"
+title = "Catch"
+instructions = "Stop the falling ball on your roof and hold it a second"
+passes = ["carry"]
+fails = ["ball_landed"]
+time_limit = 8
+boost = 0
+unlimited_boost = false
+
+[scenario.ball]
+position = [0, 0, 1300]
+velocity = [0, 0, -1]
+
+[scenario.cars.blue1]
+position = [0, -1000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "flick"
+title = "Flick"
+instructions = "Carry the ball a second, then jump and flip under it"
+passes = ["flick"]
+time_limit = 8
+boost = 0
+unlimited_boost = false
+ball_cam = false
+
+[scenario.ball]
+position = [0, -2985, 150]
+velocity = [0, 600, 0]
+
+[scenario.cars.blue1]
+position = [0, -3000, 17]
+yaw = 90
+speed = 600
+
+
+[[scenario]]
+name = "speed-flip"
+title = "Speed flip"
+instructions = "Boost, jump, flip diagonally, pull back at once to cancel"
+passes = ["speed_flip"]
+time_limit = 6
+ball = false
+
+[scenario.cars.blue1]
+position = [0, -4000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "kickoff"
+title = "Kickoff"
+instructions = "Reach the ball in time: a speed flip gets you there"
+passes = ["touch"]
+time_limit = 3
+boost = 33
+unlimited_boost = false
+
+[scenario.ball]
+position = [0, 0, 93.15]
+
+[scenario.cars.blue1]
+position = [0, -4608, 17]
+yaw = 90

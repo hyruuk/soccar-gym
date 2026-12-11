@@ -118,6 +118,7 @@ after_time = "fail"                # or "until_ball_lands", or "pass"
 boost = 100                        # what each car starts with
 unlimited_boost = true
 pads = false
+ball_cam = true                    # false: the camera starts on car cam
 
 [scenario.ball]                    # left out: at rest on the centre spot; ball = false: none
 position = [0, 1800, 600]          # a ball set without velocity hangs there until touched
@@ -153,6 +154,13 @@ one_way = false                    # true: only along the normal counts
 | `ball_landed` | the ball came down onto the floor |
 | `landed` | the car came down onto its wheels after 0.25 s or more in the air |
 | `gates` | the car passed the last gate, each in its turn (`gate:1`, `gate:2`... on the way) |
+| `wall_touch` | it touched the ball while driving on a wall (a surface steeper than 60 degrees) |
+| `fast_aerial` | an `aerial_touch` by a car that jumped twice on its way up (the second jump, not a dodge) |
+| `carry` | the ball rode on the car, on its wheels, for 1 s: 100 to 230 uu over the car along its up axis, less than 110 uu off that axis |
+| `flick` | a touch in a dodge, at most 0.7 s after a carry ended, that left the ball at least 325 uu/s faster |
+| `wavedash` | the car landed on its wheels at most 0.3 s after it dodged, at least 350 uu/s faster over the floor |
+| `half_flip` | at most 1.5 s after a backward dodge the car was on its wheels, facing at least 135 degrees away |
+| `speed_flip` | the car landed at most 1.25 s after a dodge 15 to 50 degrees off straight ahead, its nose never more than 30 degrees below level: a diagonal flip, cancelled |
 | `time` | the time limit ran out |
 
 A tick with a pass and a fail passes. `time` fails the attempt; with
@@ -161,6 +169,14 @@ in flight may still score), and with `after_time = "pass"` it passes instead (a 
 conceded until the time is up). A goal that neither passes nor fails puts the ball back where
 it started. A scenario without `passes` or a time limit never ends: free play.
 
+`carry`, `flick` and `wavedash` are counted as two published analysers of Rocket League play
+count them (rocket-drills, subtr-actor). `half_flip` and `speed_flip` are this package's own,
+set from the mechanic done in RocketSim and from what guides ask for (a speed flip's dodge 20
+to 45 degrees off the line of travel); `wall_touch` and `fast_aerial` say what the car did,
+not how well. Each is tested with the mechanic done by rote and with what looks like it: a
+diagonal flip left to turn is no speed flip, a backflip no half-flip, a dodge high in the air
+no wavedash.
+
 A gate is a disc; the car passes it when the path of its centre between two ticks goes
 through the disc. Gates are drawn as rings, the next one brighter, and stop nothing.
 
@@ -168,7 +184,28 @@ through the disc. Gates are drawn as rings, the next one brighter, and stop noth
 
 - `basics`: an open goal, a rolling ball, a slalom, a jump, a double jump, a take-off, three
   rings in the air, a touch in the air, a shot from the air, a save.
+- `mechanics`: what guides to playing well teach next, in the order of the ranks they teach
+  it at:
+
+  | scenario | passes on | taught at |
+  |---|---|---|
+  | `power-shot` | a goal within 4.5 s, without boost: a flip into the ball does it, driving into it does not | Silver |
+  | `wall-touch` | `wall_touch` | Gold |
+  | `half-flip` | `half_flip` | Gold |
+  | `fast-aerial` | `fast_aerial` on a ball 1300 uu up, within 3 s | Platinum |
+  | `wavedash` | `wavedash` | Platinum |
+  | `carry` | the ball, which starts on the roof, carried through three rings; it fails when the ball drops | Platinum |
+  | `catch` | `carry` of a ball that falls from 1300 uu; it fails when the ball touches the floor | Diamond |
+  | `flick` | `flick` | Diamond |
+  | `speed-flip` | `speed_flip` | Diamond |
+  | `kickoff` | a touch within 3 s from the kickoff spot farthest back, on a third of a tank: a speed flip gets there in 2.83 s, a front flip in 3.17 s | Diamond |
+
+  The ranks are those of three published lists of mechanics by rank (Trophi, GamersRdy,
+  Gamer Guides), which agree on the order more than on the rank. What those lists teach
+  later is not in the pack yet: air dribbles, double taps, ceiling shots, flip resets; nor
+  is carrying the ball round a bend, for which no scripted solution passes yet.
 - `free-play`: the pitch, the ball, all the boost you want; nothing to pass or fail.
 
-A test plays every scenario with a scripted pilot (`tests/scripted.py`) and checks that it
-passes, and that doing nothing fails.
+A test plays every scenario with a scripted driver (`tests/scripted.py`) and checks that it
+passes, that doing nothing fails, and, in `mechanics`, that the plain way round the mechanic
+fails too.

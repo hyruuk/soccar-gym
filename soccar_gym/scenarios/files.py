@@ -17,6 +17,7 @@
     boost = 100                    # what each car starts with
     unlimited_boost = true
     pads = false
+    ball_cam = true                # false: the camera starts on car cam
 
     [scenario.ball]                # left out: at rest on the centre spot; ball = false: none
     position = [0, 4000, 93.15]
@@ -53,9 +54,12 @@ from .model import BallStart, CarStart, Gate, Scenario
 
 #: The packs that come with soccar-gym.
 BUILT_IN_FOLDER = Path(__file__).resolve().parent / "packs"
+#: Those of them that teach, in the order they teach in; any other comes after, by name.
+TEACHING_ORDER = ("basics", "mechanics")
 _PACK_KEYS = {"title", "description"}
 _SCENARIO_KEYS = {"name", "title", "instructions", "passes", "fails", "time_limit",
-                  "after_time", "boost", "unlimited_boost", "pads", "ball", "cars", "gates"}
+                  "after_time", "boost", "unlimited_boost", "pads", "ball_cam", "ball", "cars",
+                  "gates"}
 _BALL_KEYS = {"position", "velocity", "angular_velocity"}
 _CAR_KEYS = {"position", "yaw", "pitch", "roll", "speed", "velocity", "angular_velocity",
              "boost", "jumped_ago", "bot"}
@@ -104,12 +108,18 @@ def user_folder() -> Path:
 
 
 def pack_files() -> dict[str, Path]:
-    """Every pack there is, by name: soccar-gym's own, then the player's (one named as one of
+    """Every pack there is, by name: soccar-gym's own, those that teach first and in their
+    order (:data:`TEACHING_ORDER`), then the player's, by name (one named as one of
     soccar-gym's is not listed)."""
+    def place(path: Path) -> tuple[int, str]:
+        taught = TEACHING_ORDER.index(path.stem) if path.stem in TEACHING_ORDER \
+            else len(TEACHING_ORDER)
+        return taught, path.stem
+
     files: dict[str, Path] = {}
     for folder in (BUILT_IN_FOLDER, user_folder()):
         if folder.is_dir():
-            for path in sorted(folder.glob("*.toml")):
+            for path in sorted(folder.glob("*.toml"), key=place):
                 files.setdefault(path.stem, path)
     return files
 
@@ -231,7 +241,7 @@ def _scenario(entry: Any) -> Scenario:
         raise ValueError("it has no name")
     values: dict[str, Any] = {key: entry[key] for key in (
         "name", "title", "instructions", "passes", "fails", "after_time", "boost",
-        "unlimited_boost", "pads") if key in entry}
+        "unlimited_boost", "pads", "ball_cam") if key in entry}
     if "time_limit" in entry:
         if entry["time_limit"] is True:
             raise ValueError("time_limit: seconds, or false for none")

@@ -46,7 +46,8 @@ def test_training_lists_the_packs_and_a_pack_its_scenarios():
     menu = make_menu()
     choose(menu, "Training")
     assert [(row.label, row.value) for row in menu.view().rows] == [
-        ("Basics", "0/10 passed"), ("Free play", ""), ("Back", "")]
+        ("Basics", "0/10 passed"), ("Mechanics", "0/10 passed"), ("Free play", ""),
+        ("Back", "")]
     choose(menu, "Basics")
     labels = [row.label for row in menu.view().rows]
     assert labels[:5] == ["Play them all", "After a fail", "Passes for each", "Rounds", "Shuffle"]
@@ -89,7 +90,8 @@ def test_a_pack_of_the_players_is_played_from_its_file_and_a_broken_one_says_why
     menu = make_menu()
     choose(menu, "Training")
     rows = menu.view().rows
-    assert [row.label for row in rows if row.selectable] == ["Basics", "Free play", "Mine", "Back"]
+    assert [row.label for row in rows if row.selectable] == [
+        "Basics", "Mechanics", "Free play", "Mine", "Back"]
     broken, = [row for row in rows if not row.selectable]
     assert broken.label == "broken.toml: scenario number 1: it has no name"
     choose(menu, "Mine")
