@@ -16,13 +16,21 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
-from .bots import DEFAULT_BOT, BotView, Driver, make_driver
+from .bots import BOT_FAILURE_POLICIES, DEFAULT_BOT, BotView, Driver, make_driver
 from .bots.registry import BotDescription, MatchBots, resolve
+from .bots.rlbot_launch import BotFailure
 from .controls import NO_CONTROLS, Controls
 from .engine import KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT, SoccarArena, load_rocketsim
 from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, CarBody, Match, Phase, Team,
                     TickEvents)
 from .snapshot import BallSnapshot, CarSnapshot, Snapshot
+
+
+class _IdleDriver:
+    """Nobody at the wheel: the car of a bot that failed, left alone."""
+
+    def controls(self, view: BotView) -> Controls:
+        return NO_CONTROLS
 
 
 def load_homemade_arena() -> dict[str, str]:
@@ -51,6 +59,12 @@ class MatchSimulation:
     :param bots: the bot of each car that the scripted chaser does not drive, as a spec or
         as what a spec resolved to (:mod:`~soccar_gym.bots.registry`); a client's car has
         none. A hosted bot's program is started here and runs until :meth:`close`.
+    :param bot_wait_seconds: how long a step waits for the hosted bots' answers, for a match
+        played at its own speed: a car whose bot has not answered keeps its controls. None,
+        the default, waits for every answer.
+    :param on_bot_failure: what a step does when a hosted bot's program has failed (it left,
+        or did not answer in ten seconds): ``"raise"`` the failure, leave the car ``"idle"``
+        for the rest of the match, or hand it to the ``"chaser"``.
     :raises ValueError: a client car, or a car given a body or a bot, is not one of the
         match's; a client's car is given a bot; or a spec names no bot of this computer.
     :raises ~soccar_gym.bots.rlbot_launch.BotFailure: a hosted bot's program did not come.
@@ -58,6 +72,10 @@ class MatchSimulation:
     :ivar car_bodies: each car's body.
     :ivar bots: the spec of the bot of each car no client drives, in full.
     :ivar bot_descriptions: which bot that is, exactly.
+    :ivar bot_events: what happened to each bot's car in the latest step: ``"late"``, its
+        hosted bot had not answered and it kept its controls; ``"failed"``, its bot's program
+        failed and the car was left idle or handed to the chaser; ``""`` otherwise.
+    :ivar bot_failures: how the program of each car's bot failed, for the cars it happened to.
     :ivar returned_controls: the controls each car's bot or client gave for the latest step.
         A match replays from them (:class:`~soccar_gym.bots.recorded.RecordedDriver`), and
         not from the controls of its snapshots, which are what a car obeyed on a step's last
@@ -68,7 +86,13 @@ class MatchSimulation:
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,
                  client_cars: Iterable[Car], rng: np.random.Generator,
                  car_bodies: Mapping[Car, CarBody] | None = None,
-                 bots: Mapping[Car, str | BotDescription] | None = None) -> None:
+                 bots: Mapping[Car, str | BotDescription] | None = None,
+                 bot_wait_seconds: float | None = None,
+                 on_bot_failure: str = "raise") -> None:
+        if on_bot_failure not in BOT_FAILURE_POLICIES:
+            raise ValueError(f"on_bot_failure {on_bot_failure!r}: one of "
+                             f"{list(BOT_FAILURE_POLICIES)}")
+        self._on_bot_failure = on_bot_failure
         self._team_size = team_size
         self._ticks_per_step = ticks_per_step
         self._rng = rng
@@ -90,8 +114,10 @@ class MatchSimulation:
                                  if car not in self._client_cars}
         self.bots = {car: bot.spec for car, bot in self.bot_descriptions.items()}
         self._pad_spots = self._arena.pad_spots()
+        self.bot_events: dict[Car, str] = dict.fromkeys(self.bot_descriptions, "")
+        self.bot_failures: dict[Car, str] = {}
         self._match_bots = MatchBots(self.bot_descriptions, self.cars, self.car_bodies,
-                                     self._pad_spots)
+                                     self._pad_spots, bot_wait_seconds)
         self._drivers = dict(self._match_bots.drivers)
         self.returned_controls: Mapping[Car, Controls] = dict.fromkeys(self.cars, NO_CONTROLS)
         self._step = 0
@@ -191,7 +217,23 @@ class MatchSimulation:
             self._match.state(), {car: self._match.takes_controls(car) for car in self.cars},
             self._step * self._ticks_per_step, TICKS_PER_SECOND, self._ticks_per_step,
             self._arena.predict_ball, self._arena.tick_count)
-        return {car: driver.controls(view) for car, driver in self._drivers.items()}
+        controls = {}
+        self.bot_events = dict.fromkeys(self._drivers, "")
+        for car, driver in list(self._drivers.items()):
+            try:
+                controls[car] = driver.controls(view)
+            except BotFailure as failure:
+                if self._on_bot_failure == "raise":
+                    raise
+                self.bot_failures[car] = str(failure)
+                self.bot_events[car] = "failed"
+                self._drivers[car] = (make_driver(DEFAULT_BOT, car, self.cars)
+                                      if self._on_bot_failure == "chaser" else _IdleDriver())
+                controls[car] = self._drivers[car].controls(view)
+        for car in self._match_bots.late_cars():
+            if not self.bot_events[car]:
+                self.bot_events[car] = "late"
+        return controls
 
     def _kickoff_spots(self) -> list[int]:
         """A different kickoff spot for each car of a team, drawn at random."""

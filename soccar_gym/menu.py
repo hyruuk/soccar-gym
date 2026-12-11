@@ -77,6 +77,8 @@ class Request:
     :ivar server: the server to join, ``HOST:PORT``.
     :ivar seats: the seats players drive, for a LAN match.
     :ivar seat: the player's own seat, for a LAN match.
+    :ivar bots: for a match on this computer, the bot of each car that the chaser does not
+        drive: the car's name and the bot's spec.
     """
 
     kind: str
@@ -86,6 +88,7 @@ class Request:
     seats: tuple[str, ...] = ()
     seat: str | None = None
     seed: int | None = None
+    bots: tuple[tuple[str, str], ...] = ()
 
 
 QUIT = Request("quit")

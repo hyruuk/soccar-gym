@@ -751,3 +751,119 @@ def test_a_match_whose_hosted_bot_does_not_come_fails_with_what_its_program_wrot
         MatchSimulation(1, 300 * TICKS_PER_SECOND, TICKS_PER_STEP, (ORANGE,),
                         np.random.default_rng(0), bots={ORANGE: f"file:{config}"})
     simulation.close()                                  # A match without hosted bots.
+
+
+# --- A match played at its own speed, and a bot's program that fails ---
+
+def test_a_match_at_its_own_speed_does_not_wait_for_a_late_answer_and_the_car_keeps_its_controls(
+        tmp_path):
+    config = _bot_toml(tmp_path / "bot", FIXTURE_MODE="stalls:100", FIXTURE_PREDICTIONS="0")
+    simulation = MatchSimulation(1, 300 * TICKS_PER_SECOND, TICKS_PER_STEP, (),
+                                 np.random.default_rng(1), bots={ORANGE: f"file:{config}"},
+                                 bot_wait_seconds=0.004)
+    host = simulation._match_bots._host
+    events, returned, seconds = [], [], []
+    try:
+        for _ in range(COUNTDOWN_STEPS + 400):
+            started = time.perf_counter()
+            simulation.step({})
+            seconds.append(time.perf_counter() - started)
+            events.append(simulation.bot_events[ORANGE])
+            returned.append(simulation.returned_controls[ORANGE])
+            assert simulation.bot_events[BLUE] == ""
+        sent, answers = host.sent[ORANGE], host.answers[ORANGE]
+    finally:
+        simulation.close()
+    late = [step for step, event in enumerate(events) if event == "late"]
+    assert set(events) == {"", "late"} and len(late) >= 10
+    # No car obeys controls in the countdown: nothing is late there, and nothing waits.
+    assert late[0] >= COUNTDOWN_STEPS
+    # A late car keeps the controls of its bot's latest answer.
+    assert all(returned[step] == returned[step - 1] for step in late)
+    assert len({returned[step] for step in range(COUNTDOWN_STEPS, len(returned))}) > 10
+    # The bot was sent nothing while it owed an answer, and answered all it was sent.
+    assert sent < host.packets == len(events) and sent - answers in (0, 1)
+    assert host.strays == 0
+    # A step waits 4 ms for an answer that takes 50: most late steps take about that long.
+    assert sorted(seconds[step] for step in late)[len(late) // 2] < 0.03
+
+
+def test_a_match_does_with_a_failed_bots_car_what_it_was_told_to(tmp_path):
+    leaves = _bot_toml(tmp_path / "leaves", FIXTURE_MODE="leaves:400",
+                       FIXTURE_PREDICTIONS="0")
+    stays = _bot_toml(tmp_path / "stays", "test/other", "Other", FIXTURE_PREDICTIONS="0")
+    left_at = 400 // TICKS_PER_STEP                     # The step of the packet of tick 400.
+
+    def played(policy, steps=left_at + 60):
+        simulation = MatchSimulation(
+            1, 300 * TICKS_PER_SECOND, TICKS_PER_STEP, (), np.random.default_rng(1),
+            bots={BLUE: f"file:{leaves}", ORANGE: f"file:{stays}"}, on_bot_failure=policy)
+        events, returned = [], []
+        try:
+            for _ in range(steps):
+                simulation.step({})
+                events.append(dict(simulation.bot_events))
+                returned.append(dict(simulation.returned_controls))
+        finally:
+            simulation.close()
+        return simulation, events, returned
+
+    with pytest.raises(BotFailure, match=r"test/fixture \(blue1\) closed its connection"):
+        played("raise")
+    for policy in ("idle", "chaser"):
+        simulation, events, returned = played(policy)
+        assert [step for step, event in enumerate(events) if event[BLUE]] == [left_at]
+        assert events[left_at] == {BLUE: "failed", ORANGE: ""}
+        assert "closed its connection" in simulation.bot_failures[BLUE]
+        assert set(simulation.bot_failures) == {BLUE}
+        after = [controls[BLUE] for controls in returned[left_at:]]
+        if policy == "idle":
+            assert set(after) == {NO_CONTROLS}
+        else:
+            assert all(controls.throttle == 1.0 for controls in after[-30:])  # The chaser.
+        # The other bot plays on, a packet a step.
+        assert all(returned[step][ORANGE] == _obeyed(step * TICKS_PER_STEP)
+                   for step in range(COUNTDOWN_STEPS, len(returned)))
+    with pytest.raises(ValueError, match="on_bot_failure 'retry': one of"):
+        played("retry")
+
+
+def test_a_bot_that_stays_silent_has_failed_once_its_time_to_answer_is_over(start_bot):
+    simulation = _simulation()
+    with _host(simulation, answer_seconds=1.0, step_wait_seconds=0.002) as host:
+        start_bot(host, FIXTURE_MODE="silent:400", FIXTURE_PREDICTIONS="0")
+        host.connect()
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
+        started = time.monotonic()
+        with pytest.raises(BotFailure, match=r"no answer in 1 s to the packet of tick 400 "
+                                             r"from test/fixture \(orange1\)"):
+            while time.monotonic() - started < 20:
+                simulation.step({BLUE: NO_CONTROLS})
+        assert 1.0 <= time.monotonic() - started < 10
+        assert host.late == frozenset() and host.failure(ORANGE) is not None
+
+
+def test_the_env_logs_what_happened_to_a_hosted_bot_and_says_how_it_waits(tmp_path):
+    config = _bot_toml(tmp_path / "bot", FIXTURE_MODE="leaves:400", FIXTURE_PREDICTIONS="0")
+    env = SoccarEnv(bots={"orange1": f"file:{config}"}, bot_wait_seconds=0.008,
+                    on_bot_failure="chaser")
+    provenance = env.provenance()
+    assert (provenance["bot_wait_seconds"], provenance["on_bot_failure"]) == (0.008, "chaser")
+    assert (SoccarEnv().provenance()["bot_wait_seconds"],
+            SoccarEnv().provenance()["on_bot_failure"]) == (None, "raise")
+    env.reset(seed=1)
+    assert (env.sample()["orange1_bot_event"], env.sample()["blue1_bot_event"]) == ("", "")
+    action = np.zeros(env.action_space.shape, np.int8)
+    events = []
+    for _ in range(260):
+        env.step(action)
+        events.append(env.sample()["orange1_bot_event"])
+        assert env.sample()["blue1_bot_event"] == ""
+    env.close()
+    assert events.count("failed") == 1 and events.index("failed") == 200
+    assert set(events[201:]) == {""}
+    for arguments, refusal in (({"bot_wait_seconds": -1}, "bot_wait_seconds -1"),
+                               ({"bot_wait_seconds": True}, "bot_wait_seconds True"),
+                               ({"on_bot_failure": "retry"}, "on_bot_failure 'retry'")):
+        with pytest.raises(ValueError, match=refusal):
+            SoccarEnv(**arguments)

@@ -27,6 +27,9 @@ from ..match import Car, MatchState
 #: The bots a match can name, and the one that drives a car when it names none.
 BOT_NAMES = ("chaser", "beast")
 DEFAULT_BOT = "chaser"
+#: What a match can do with a car whose hosted bot's program has failed: raise the failure,
+#: leave the car idle, or hand it to the chaser.
+BOT_FAILURE_POLICIES = ("raise", "idle", "chaser")
 
 
 @dataclass(frozen=True)

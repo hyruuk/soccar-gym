@@ -81,6 +81,7 @@ import pygame  # noqa: E402
 from pygame._sdl2 import controller as sdl_controller  # noqa: E402
 from pygame._sdl2.video import Renderer, Texture, Window  # noqa: E402
 
+from .bots.rlbot_launch import BotFailure  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import BUTTON_COUNT, AnalogInput, Button, InputMode, analog_from_buttons  # noqa: E402
 from .env import TEAM_SIZES, SoccarEnv  # noqa: E402
@@ -111,6 +112,9 @@ SMOOTHNESS_SECONDS = 10.0
 NEWS_SECONDS = 5.0
 #: How long the window waits for a server it starts to be ready, in seconds.
 HOST_START_SECONDS = 20.0
+#: How long a step waits for a hosted bot's answer (s): half of a step's time. A bot that has
+#: not answered by then leaves its car on its latest controls for the step.
+BOT_WAIT_SECONDS = 0.008
 _MOUSE_NAMES = {index + 1: name for name, index in MOUSE_BUTTONS.items()}
 _PAD_NAMES = {number: name for name, number in PAD_BUTTONS.items()}
 
@@ -522,6 +526,8 @@ class PlayWindow:
         """Start the match ``request`` asks for.
 
         :raises ConnectionError, JoinRefused: a LAN match could not be joined or hosted.
+        :raises ValueError, BotFailure: a bot the match names is none this computer has, or
+            its program did not come.
         """
         session = self._session()
         size = session.frame_size(self._screen)
@@ -539,7 +545,8 @@ class PlayWindow:
                             input_mode=session.input_mode.value,
                             controller=dataclasses.asdict(session.controller),
                             team_size=request.team_size,
-                            match_seconds=request.seconds, **lan)
+                            match_seconds=request.seconds, bots=dict(request.bots),
+                            bot_wait_seconds=BOT_WAIT_SECONDS, on_bot_failure="chaser", **lan)
             try:
                 env.reset(seed=request.seed)
             except BaseException:
@@ -630,8 +637,8 @@ class PlayWindow:
             return True
         try:
             self.start(request)
-        except (ConnectionError, JoinRefused, ValueError) as error:
-            self.menu.message = str(error)
+        except (ConnectionError, JoinRefused, ValueError, BotFailure) as error:
+            self.menu.message = str(error).splitlines()[0]
         return False
 
     def _handle_in_match(self, event: pygame.event.Event) -> bool:
@@ -653,12 +660,12 @@ class PlayWindow:
             try:
                 self._env.reset()
                 self._playing = True
-            except (ConnectionError, JoinRefused) as error:
+            except (ConnectionError, JoinRefused, BotFailure) as error:
                 print(f"soccar-play: {error}", file=sys.stderr)
                 if self._experiment:
                     return True
                 self.leave()
-                self.menu.message = str(error)
+                self.menu.message = str(error).splitlines()[0]
         return False
 
     def _open_pause(self) -> None:
@@ -855,6 +862,13 @@ def parser() -> argparse.ArgumentParser:
                                                                "Starts a match at once")
     parser.add_argument("--no-menu", action="store_true",
                         help="start a match against bots at once")
+    parser.add_argument("--bot", action="append", default=[], type=_bot, metavar="CAR=BOT",
+                        help="the bot that drives a car, such as orange1=beast, "
+                             "orange1=rlbot:rlgym/nexto for a bot of RLBot's pack (soccar-bots "
+                             "fetch, then soccar-bots list) or "
+                             "orange1=rlbot:SubparNova/KilobyteReduced?skill=7; give it once "
+                             "for each car. A car without one gets the chaser. Starts a match "
+                             "at once")
     session = parser.add_argument_group("settings", "the settings file, and experiment mode")
     session.add_argument("--settings", type=Path, metavar="FILE",
                          help=f"the settings file to use (default {settings_path()})")
@@ -928,6 +942,13 @@ def _list_controllers() -> None:
     pygame.quit()
 
 
+def _bot(text: str) -> tuple[str, str]:
+    car, equals, bot = text.partition("=")
+    if not equals or not car or not bot:
+        raise argparse.ArgumentTypeError(f"{text!r}: a car and its bot, such as orange1=beast")
+    return car, bot
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     flags_parser = parser()
     arguments = flags_parser.parse_args(argv)
@@ -936,6 +957,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     if arguments.join is None and (arguments.seat or arguments.seats):
         flags_parser.error("--seat and --seats: only with --join")
+    if arguments.join is not None and arguments.bot:
+        flags_parser.error("--bot: in a LAN match the server's bots drive the cars no player "
+                           "has")
     if arguments.join is not None and arguments.seed is not None:
         flags_parser.error("--seed: a LAN match takes the server's seeds (soccar-server "
                            "--seed)")
@@ -968,13 +992,14 @@ def main(argv: Sequence[str] | None = None) -> None:
             flags_parser.error(f"--seat {request.seat}: one of the seats players drive, "
                                f"{list(setup.seats)}")
     elif (experiment or arguments.no_menu or arguments.team_size is not None
-          or arguments.seconds is not None or arguments.seed is not None):
-        request = Request("solo", team_size, seconds, seed=arguments.seed)
+          or arguments.seconds is not None or arguments.seed is not None or arguments.bot):
+        request = Request("solo", team_size, seconds, seed=arguments.seed,
+                          bots=tuple(arguments.bot))
     window = PlayWindow(settings, arguments, None if experiment else settings_file, experiment)
     try:
         try:
             window.run(request)
-        except (ConnectionError, JoinRefused, ValueError) as error:
+        except (ConnectionError, JoinRefused, ValueError, BotFailure) as error:
             flags_parser.exit(1, f"soccar-play: {error}\n")
     finally:
         window.close()

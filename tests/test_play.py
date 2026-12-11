@@ -181,6 +181,18 @@ def test_flags_override_the_settings_for_one_run():
     assert apply_flags(settings, flags()) == settings
 
 
+def test_a_bot_is_named_for_a_car_once_for_each_car():
+    assert flags().bot == []
+    assert flags("--bot", "orange1=beast",
+                 "--bot", "blue2=rlbot:SubparNova/KilobyteReduced?skill=7").bot == [
+        ("orange1", "beast"), ("blue2", "rlbot:SubparNova/KilobyteReduced?skill=7")]
+    for wrong in ("beast", "orange1=", "=beast"):
+        with pytest.raises(SystemExit):
+            flags("--bot", wrong)
+    with pytest.raises(SystemExit):
+        main(["--join", "127.0.0.1:1", "--bot", "orange1=beast"])
+
+
 def test_a_window_size_alone_means_a_window():
     assert not apply_flags(PlaySettings(), flags("--window", "800x450")).fullscreen
     assert apply_flags(PlaySettings(), flags("--window", "800x450", "--fullscreen")).fullscreen

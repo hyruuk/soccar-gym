@@ -14,6 +14,16 @@ that run unmodified, and it does not start them: whoever does gives them the hos
 A step's packet goes to every program at once, and the step waits for every hosted car's
 answer. So a program never has two packets to answer, and an answer is to the packet just
 sent: the protocol itself does not say which packet an answer is to.
+
+A match played at its own speed cannot wait: given ``step_wait_seconds``, a step waits that
+long at the most. A car whose answer has not come keeps the controls of its latest answer,
+and its program is sent nothing more until it has answered, so that it still never has two
+packets to answer. While no hosted car obeys controls, in a countdown or after a goal, a
+step does not wait at all.
+
+A program that leaves, breaks the protocol or stays silent for ``answer_seconds`` has failed.
+The other programs play on, and the failed one's cars' drivers raise :class:`BotFailure`
+from then on: what becomes of its cars is the match's to say.
 """
 
 from __future__ import annotations
@@ -23,7 +33,7 @@ import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 
-from ..controls import Controls
+from ..controls import NO_CONTROLS, Controls
 from ..match import Car, CarBody
 from . import BotView
 from .rlbot import controls_from
@@ -104,6 +114,12 @@ class _Program:
         self.connection: _Connection | None = None
         self.wants_ball_predictions = False
         self.is_ready = False
+        #: The cars whose answer to the latest packet it was sent has not come; when that
+        #: packet went, and the tick it was of.
+        self.pending: set[Car] = set()
+        self.sent_at = 0.0
+        self.sent_tick = 0
+        self.failure: BotFailure | None = None
 
     @property
     def description(self) -> str:
@@ -118,7 +134,11 @@ class _CarDriver:
         self._host = host
 
     def controls(self, view: BotView) -> Controls:
-        return self._host.controls(view)[self.car]
+        controls = self._host.controls(view)[self.car]
+        failure = self._host.failure(self.car)
+        if failure is not None:
+            raise failure
+        return controls
 
 
 class RLBotHost:
@@ -134,7 +154,9 @@ class RLBotHost:
     :param bots: the program of each hosted car. A hivemind's cars of one team share one
         program; every other car has a program of its own.
     :param connect_seconds: how long :meth:`connect` waits for the programs.
-    :param answer_seconds: how long a step waits for its answers.
+    :param answer_seconds: how long a program has to answer a packet before it has failed.
+    :param step_wait_seconds: how long a step waits for its answers, for a match played at
+        its own speed; None, the default, waits for every answer.
     :raises ValueError: a bot is for a car the match does not have, or none is hosted.
     :ivar port: the port the programs connect to.
     :ivar cars: the hosted cars.
@@ -144,17 +166,22 @@ class RLBotHost:
         a second time for one packet.
     :ivar latencies: for each hosted car, how long each of its answers took to come from the
         moment its packet was sent (s).
+    :ivar sent: the packets each hosted car's program was sent.
+    :ivar late: the cars that obeyed controls in the latest step while their answer had not
+        come: each kept the controls of its latest answer.
     """
 
     def __init__(self, cars: Sequence[Car], car_bodies: Mapping[Car, CarBody],
                  pad_spots: Sequence[tuple[tuple[float, float, float], bool]],
                  bots: Mapping[Car, HostedBot], *, connect_seconds: float = 60.0,
-                 answer_seconds: float = 10.0) -> None:
+                 answer_seconds: float = 10.0,
+                 step_wait_seconds: float | None = None) -> None:
         if not bots:
             raise ValueError("a host needs at least one hosted car")
         self._messages = MatchMessages(cars, car_bodies, pad_spots, bots)
         self._connect_seconds = connect_seconds
         self._answer_seconds = answer_seconds
+        self._step_wait_seconds = step_wait_seconds
         self.cars = tuple(car for car in self._messages.cars if car in bots)
         self._programs = self._expected_programs(bots)
         self._selector = selectors.DefaultSelector()
@@ -165,8 +192,10 @@ class RLBotHost:
         self.answers = dict.fromkeys(self.cars, 0)
         self.strays = 0
         self.latencies: dict[Car, list[float]] = {car: [] for car in self.cars}
+        self.sent = dict.fromkeys(self.cars, 0)
+        self.late: frozenset[Car] = frozenset()
         self._tick: int | None = None
-        self._controls: dict[Car, Controls] = {}
+        self._controls: dict[Car, Controls] = dict.fromkeys(self.cars, NO_CONTROLS)
         self._is_connected = False
         self._is_closed = False
 
@@ -232,18 +261,23 @@ class RLBotHost:
 
     def controls(self, view: BotView) -> Mapping[Car, Controls]:
         """Every hosted car's controls for the step that starts at ``view``: the match is
-        sent to every program, and each car's answer waited for.
+        sent to every program that owes no answer, and the answers waited for. A car whose
+        answer has not come, or whose program has failed (:meth:`failure`), has the controls
+        of its latest answer.
 
         Asked again for the same step, it gives the same answer without asking the programs.
-
-        :raises BotFailure: a program left, or did not answer in ``answer_seconds``.
         """
         if not self._is_connected:
             raise ValueError("the programs are not connected yet")
         if view.tick != self._tick:
-            self._controls = self._exchange(view)
+            self._exchange(view)
             self._tick = view.tick
         return self._controls
+
+    def failure(self, car: Car) -> BotFailure | None:
+        """How the program of ``car`` failed: it left, broke the protocol, or did not answer
+        in ``answer_seconds``; None while it plays."""
+        return next(program.failure for program in self._programs if car in program.cars)
 
     def close(self, seconds: float = 1.0) -> None:
         """Tell every program the match is over, and close every connection.
@@ -342,37 +376,78 @@ class RLBotHost:
                 raise BotFailure(f"{program.description} disconnected")
         return controls
 
-    def _exchange(self, view: BotView) -> dict[Car, Controls]:
-        # Controls that came since the last answers are to no packet: an answer counts only
-        # once its packet has gone.
-        for key, _ in self._selector.select(0):
-            self.strays += len(self._hear(key.data))
+    def _exchange(self, view: BotView) -> None:
+        # What came since the latest step: the answers that were late, and controls that
+        # answer no packet.
+        self._take(self._selector.select(0))
         packet = _framed(self._messages.game_packet(view))
         path = b""
-        if any(program.wants_ball_predictions for program in self._programs):
+        if any(program.wants_ball_predictions for program in self._playing()):
             prediction = self._messages.ball_prediction(view)
             path = b"" if prediction is None else _framed(prediction)
-        sent = time.perf_counter()
-        for program in self._programs:
-            # The path goes first, as from RLBot's server, so that a program reads the packet
-            # with its path in hand.
-            program.connection.send((path if program.wants_ball_predictions else b"") + packet)
+        for program in self._playing():
+            if program.pending:
+                continue                                # It never has two packets to answer.
+            program.sent_at, program.sent_tick = time.perf_counter(), view.tick
+            try:
+                # The path goes first, as from RLBot's server, so that a program reads the
+                # packet with its path in hand.
+                program.connection.send((path if program.wants_ball_predictions else b"")
+                                        + packet)
+            except BotFailure as failure:
+                self._fail(program, failure)
+                continue
+            program.pending = set(program.cars)
+            for car in program.cars:
+                self.sent[car] += 1
         self.packets += 1
-        answers: dict[Car, Controls] = {}
-        deadline = time.monotonic() + self._answer_seconds
-        while len(answers) < len(self.cars):
+        wait = self._answer_seconds
+        if self._step_wait_seconds is not None:
+            obeyed = any(view.takes_controls[car] for car in self.cars)
+            wait = self._step_wait_seconds if obeyed else 0.0
+        deadline = time.monotonic() + wait
+        while any(program.pending for program in self._playing()):
             events = self._selector.select(max(0.0, deadline - time.monotonic()))
             if not events:
-                silent = [program.description for program in self._programs
-                          if not set(program.cars) <= set(answers)]
-                raise BotFailure(f"no answer in {self._answer_seconds:g} s to the packet of "
-                                 f"tick {view.tick} from {'; '.join(silent)}")
-            for key, _ in events:
-                for car, controls in self._hear(key.data):
-                    if car in answers:
-                        self.strays += 1
-                    else:
-                        self.answers[car] += 1
-                        self.latencies[car].append(time.perf_counter() - sent)
-                    answers[car] = controls
-        return answers
+                break
+            self._take(events)
+        late = set()
+        for program in self._playing():
+            if not program.pending:
+                continue
+            if (self._step_wait_seconds is None
+                    or time.perf_counter() - program.sent_at > self._answer_seconds):
+                self._fail(program, BotFailure(
+                    f"no answer in {self._answer_seconds:g} s to the packet of tick "
+                    f"{program.sent_tick} from {program.description}"))
+            else:
+                late |= {car for car in program.pending if view.takes_controls[car]}
+        self.late = frozenset(late)
+
+    def _playing(self) -> list[_Program]:
+        return [program for program in self._programs if program.failure is None]
+
+    def _take(self, events) -> None:
+        """Read what the programs of ``events`` have sent: the answers they owed, which their
+        cars take, and controls that answer no packet."""
+        for key, _ in events:
+            program = key.data
+            try:
+                answers = self._hear(program)
+            except BotFailure as failure:
+                self._fail(program, failure)
+                continue
+            for car, controls in answers:
+                if car in program.pending:
+                    program.pending.discard(car)
+                    self.answers[car] += 1
+                    self.latencies[car].append(time.perf_counter() - program.sent_at)
+                    self._controls[car] = controls
+                else:
+                    self.strays += 1
+
+    def _fail(self, program: _Program, failure: BotFailure) -> None:
+        program.failure = failure
+        program.pending = set()
+        self._selector.unregister(program.connection.socket)
+        program.connection.socket.close()

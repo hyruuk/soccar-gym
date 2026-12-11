@@ -268,6 +268,10 @@ soccar-bots check rlgym/nexto          # 20 s headless against the chaser: answe
 - `rlbot:SubparNova/KilobyteReduced?skill=7`: Kilobyte at a skill, from 1 (Bronze I) to 21 (Grand Champion III) by Rocket League's ranks, or 22, its full strength and the default.
 - `file:<path of a bot.toml>`: any other bot written for RLBot version 5.
 
+In the window, `soccar-play --bot orange1=rlbot:rlgym/nexto` plays against one; `--bot` is given once for each car, and a car without one gets the chaser.
+
+A match stepped as fast as it goes waits for every answer of a hosted bot. A match played at its own speed cannot: with `bot_wait_seconds` (the window uses 0.008, half a step), a step waits that long at the most, and a car whose bot has not answered keeps its controls for the step; the bot is sent nothing more until it has answered. The step's sample says so in `<car>_bot_event` (`"late"`). Driving against Kilobyte or Nexto, a step takes about 1 ms where it takes 0.5 ms against the chaser, and on a computer doing nothing else no answer was late in 20 s of play. When a bot's program fails (it leaves, or stays silent for ten seconds), `on_bot_failure` says what the match does: `"raise"`, the default, leave the car `"idle"`, or hand it to the `"chaser"`, as the window does (`"failed"` in `<car>_bot_event`).
+
 A hosted bot's program is started when a match begins and stopped when it ends. It is another person's program, and it runs with your rights: it is started with a small environment (none of your shell's variables, a scratch home folder), which does not confine it. soccar-gym fetches only the pinned release of RLBot's pack, checked against its SHA-256, and runs nothing it was not asked to. These bots were trained on Rocket League's own arena and with an Octane, so give their cars that body (`car_bodies`). A match with one of them replays from recorded controls, not from its seed alone ([Replay](#the-env)).
 
 ## The arena

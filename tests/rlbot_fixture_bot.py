@@ -9,7 +9,8 @@ when it retires, each with its process id.
 
 ``FIXTURE_MODE`` makes it misbehave, from the packet of a frame on: ``leaves:<frame>`` ends
 the program, ``silent:<frame>`` stops answering, ``twice:<frame>`` answers that packet twice,
-and ``configures:<frame>`` asks the server, once, to start another match.
+and ``configures:<frame>`` asks the server, once, to start another match. ``stalls:<n>`` takes
+50 ms to answer every nth packet it gets.
 ``FIXTURE_PREDICTIONS=0`` makes it not ask for the ball's path, and ``FIXTURE_HIVEMIND=1``
 makes it a hivemind: one program for every car of a team that it is given.
 """
@@ -17,6 +18,7 @@ makes it a hivemind: one program for every car of a team that it is given.
 import json
 import os
 import sys
+import time
 
 from rlbot import flat
 from rlbot.managers import Bot, Hivemind
@@ -68,7 +70,10 @@ class FixtureBot(Bot):
         report["longest_path"] = max(report["longest_path"], len(slices))
         report["paths_starting_at_the_packet"] += bool(slices) and abs(
             slices[0].game_seconds - packet.match_info.seconds_elapsed) < 1e-4
-        if self._mode and frame >= self._mode_frame:
+        if self._mode == "stalls":
+            if report["packets"] % self._mode_frame == 0:
+                time.sleep(0.05)
+        elif self._mode and frame >= self._mode_frame:
             if self._mode == "leaves":
                 os._exit(1)
             if self._mode == "silent":

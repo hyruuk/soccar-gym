@@ -190,6 +190,8 @@ class MatchBots:
     :param bots: the bot of each car a bot drives.
     :param cars, car_bodies, pad_spots: the match's cars, the body of each, and the boost
         pads, which a hosted bot is told.
+    :param step_wait_seconds: how long a step waits for the hosted bots' answers, for a
+        match played at its own speed; None waits for every answer.
     :raises BotFailure: the program of a hosted bot did not start or did not come; the
         message ends with what the programs wrote. None is left running.
     :ivar drivers: each car's driver.
@@ -197,16 +199,19 @@ class MatchBots:
 
     def __init__(self, bots: Mapping[Car, BotDescription], cars: Sequence[Car],
                  car_bodies: Mapping[Car, CarBody],
-                 pad_spots: Sequence[tuple[tuple[float, float, float], bool]]) -> None:
+                 pad_spots: Sequence[tuple[tuple[float, float, float], bool]],
+                 step_wait_seconds: float | None = None) -> None:
         self.drivers: dict[Car, Driver] = {
             car: make_driver(bot.id, car, cars) for car, bot in bots.items()
             if bot.hosted is None}
         self._finalizer = None
+        self._host = None
         hosted = {car: bot.hosted for car, bot in bots.items() if bot.hosted is not None}
         if not hosted:
             return
         from .rlbot_host import RLBotHost
-        host = RLBotHost(cars, car_bodies, pad_spots, hosted)
+        host = RLBotHost(cars, car_bodies, pad_spots, hosted,
+                         step_wait_seconds=step_wait_seconds)
         folder = Path(tempfile.mkdtemp(prefix="soccar-bots-"))
         programs = None
         try:
@@ -219,7 +224,13 @@ class MatchBots:
                 raise BotFailure(f"{error}\n{written}") from error
             raise
         self._finalizer = weakref.finalize(self, _close, host, programs, folder)
+        self._host = host
         self.drivers.update({car: host.driver(car) for car in hosted})
+
+    def late_cars(self) -> frozenset[Car]:
+        """The hosted cars that obeyed controls in the latest step while their bot's answer
+        had not come: each kept the controls of its bot's latest answer."""
+        return frozenset() if self._host is None else self._host.late
 
     def close(self) -> None:
         """Tell the hosted programs that the match is over, and stop what still runs."""
