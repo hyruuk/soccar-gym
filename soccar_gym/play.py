@@ -4,6 +4,7 @@ network, 1v1, 2v2 or 3v3.
     soccar-play                     the start menu: play, host or join, settings
     soccar-play --no-menu           straight into a match against bots
     soccar-play --join [ADDRESS]    straight into a LAN match
+    soccar-play --scenario PACK     straight into training: attempts at a pack's scenarios
     soccar-play --experiment ...    the flags alone: no menu, no saved settings
 
 The start menu plays a match against bots, hosts a LAN match (it starts ``soccar-server``
@@ -20,10 +21,23 @@ the room's match, or, for the first player to join, of the match that ``--seats`
 players drive), ``--team-size`` and ``--seconds`` set. ``--team-size``, ``--seconds`` or
 ``--seed`` alone start a match against bots at once.
 
+With ``--scenario`` (or Training in the menu), the window plays attempts at scenarios
+(:mod:`soccar_gym.scenarios`): PACK is a pack's name or its ``.toml`` file, and PACK/SCENARIO
+one scenario of it; ``--list-scenarios`` lists them. An attempt starts on the first input after
+everything was let go of (``--attempt-start``), and a moment after it ends the next one starts: by default the next
+scenario after a pass and the same again after a fail, once through the pack. ``--passes``,
+``--attempts``, ``--on-fail``, ``--rounds`` (or ``--loop``), ``--shuffle`` and ``--seed`` set
+that program (:mod:`soccar_gym.scenarios.program`), ``--resume`` goes on with the pack's run
+left unfinished, and ``--results FILE`` writes every attempt's outcome. R (or the D-pad's up)
+starts the attempt over, N and P (the D-pad's right and left) go to the next and the previous
+scenario, and Enter goes on at once; what was passed is kept beside the settings file.
+
 ``--experiment`` is for sessions that must run the same on every computer: no menu, no settings
 file (unless ``--settings`` names one, which is then only read), a window rather than
 fullscreen unless ``--fullscreen``, frames of ``--window``'s size unless ``--resolution``, and
-Esc quits, as the window always did.
+Esc quits, as the window always did. In training, the program alone says what is played: the
+keys that start over or skip do nothing, no progress is kept, and the window closes when the
+program is through.
 
 The keyboard and mouse follow Rocket League's PC defaults, and an Xbox-style controller works
 too. With ``--input analog``, the default, its triggers and left stick count as far as they are
@@ -61,6 +75,7 @@ from __future__ import annotations
 import argparse
 import collections
 import dataclasses
+import json
 import math
 import os
 import re
@@ -82,14 +97,22 @@ from pygame._sdl2 import controller as sdl_controller  # noqa: E402
 from pygame._sdl2.video import Renderer, Texture, Window  # noqa: E402
 
 from .camera import CameraSettings  # noqa: E402
-from .controls import BUTTON_COUNT, AnalogInput, Button, InputMode, analog_from_buttons  # noqa: E402
+from .controls import (BUTTON_COUNT, NO_CONTROLS, AnalogInput, Button, InputMode,  # noqa: E402
+                       analog_from_buttons, buttons_from_action, controls_from_pad,
+                       pad_from_analog, pad_from_buttons)
 from .env import TEAM_SIZES, SoccarEnv  # noqa: E402
 from .lan.connection import JoinRefused, find_servers, server_address  # noqa: E402
 from .lan.protocol import DEFAULT_PORT, TICKS_PER_STEP, ProtocolError, Setup  # noqa: E402
 from .match import TICKS_PER_SECOND  # noqa: E402
 from .menu import (Command, Menu, MenuPainter, Request, Row, ServerFinder,  # noqa: E402
+                   summary_screen,
                    pause_screen, start_menu)
 from .pacing import wait_for  # noqa: E402
+from .scenarios.files import find, load_pack, pack_files  # noqa: E402
+from .scenarios.program import ON_FAIL, Program, Run  # noqa: E402
+from .scenarios.progress import FILE_NAME as PROGRESS_FILE_NAME  # noqa: E402
+from .scenarios.progress import Progress  # noqa: E402
+from .scenarios.rules import ATTEMPT_STARTS  # noqa: E402
 from .settings import (MOUSE_BUTTONS, PAD_BUTTONS, Bindings, PlaySettings,  # noqa: E402
                        ResolvedBindings, SettingsError, key_name, load_settings,
                        save_settings, settings_path)
@@ -111,6 +134,13 @@ SMOOTHNESS_SECONDS = 10.0
 NEWS_SECONDS = 5.0
 #: How long the window waits for a server it starts to be ready, in seconds.
 HOST_START_SECONDS = 20.0
+#: In training, an attempt's end stays up this long before the next attempt starts.
+BETWEEN_ATTEMPTS_SECONDS = 1.5
+#: Training's keys and controller buttons: start the attempt over, the next scenario, the one
+#: before. A key or button that the player bound to the car does the car's thing only.
+TRAINING_KEYS = {pygame.K_r: 0, pygame.K_n: 1, pygame.K_p: -1}
+TRAINING_BUTTONS = {pygame.CONTROLLER_BUTTON_DPAD_UP: 0, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 1,
+                    pygame.CONTROLLER_BUTTON_DPAD_LEFT: -1}
 _MOUSE_NAMES = {index + 1: name for name, index in MOUSE_BUTTONS.items()}
 _PAD_NAMES = {number: name for name, number in PAD_BUTTONS.items()}
 
@@ -427,8 +457,15 @@ class PlayWindow:
         self._settings_file = settings_file
         self._experiment = experiment
         self._finder = ServerFinder()
-        self.menu = Menu(settings, self._settings_changed, self._finder, settings_file)
+        self._progress = Progress(None if settings_file is None
+                                  else settings_file.with_name(PROGRESS_FILE_NAME))
+        self.menu = Menu(settings, self._settings_changed, self._finder, settings_file,
+                         self._progress)
         self.menu.push(start_menu(self.menu))
+        self._run: Run | None = None
+        self._next_at: float | None = None
+        self._let_go = True
+        self._done = False
         self._pause: Menu | None = None
         self._env: SoccarEnv | None = None
         self._request: Request | None = None
@@ -526,7 +563,18 @@ class PlayWindow:
         session = self._session()
         size = session.frame_size(self._screen)
         lan: dict[str, Any] = {}
-        if request.kind == "host":
+        run, first = None, {"seed": request.seed}
+        if request.kind == "scenarios":
+            pack, only = find(request.scenario)
+            program = request.program
+            if only is not None and not program.scenarios:
+                program = dataclasses.replace(program,
+                                              scenarios=(pack.scenarios[only].name,))
+            run = self._run_of(program, pack, request.resume)
+            lan = {"scenario": str(pack.path),
+                   "attempt_start": getattr(self._flags, "attempt_start", None) or "input"}
+            first = {"seed": run.seed, "options": {"scenario": run.current}}
+        elif request.kind == "host":
             self._host = HostedServer()
             lan = {"server": f"127.0.0.1:{self._host.port}", "seats": list(request.seats),
                    "seat": request.seat}
@@ -541,7 +589,7 @@ class PlayWindow:
                             team_size=request.team_size,
                             match_seconds=request.seconds, **lan)
             try:
-                env.reset(seed=request.seed)
+                env.reset(**first)
             except BaseException:
                 env.close()
                 raise
@@ -549,6 +597,7 @@ class PlayWindow:
             self._stop_host()
             raise
         self._env, self._request, self._playing = env, request, True
+        self._run, self._next_at, self._let_go = run, None, run is None
         self._input_mode = session.input_mode
         self._set_frame_size(size)
 
@@ -557,6 +606,7 @@ class PlayWindow:
         if self._env is not None:
             self._env.close()
         self._env, self._request, self._pause = None, None, None
+        self._run, self._next_at = None, None
         self._stop_host()
         self._set_frame_size(self._session().frame_size(self._screen))
 
@@ -579,7 +629,7 @@ class PlayWindow:
         # The env steps two ticks a step: 60 frames a second, a LAN match's rate too.
         frame_seconds = TICKS_PER_STEP / TICKS_PER_SECOND
         frame_due = time.perf_counter()
-        while True:
+        while not self._done:
             for event in pygame.event.get():
                 if self._handle(event):
                     return
@@ -649,6 +699,8 @@ class PlayWindow:
                 self.leave()
             else:
                 self._open_pause()
+        elif self._run is not None:
+            self._handle_in_training(event, replays)
         elif replays and not self._playing:
             try:
                 self._env.reset()
@@ -661,8 +713,90 @@ class PlayWindow:
                 self.menu.message = str(error)
         return False
 
+    # Training
+
+    def _run_of(self, program: Program, pack: Any, resume: bool) -> Run:
+        """A run of ``program`` through ``pack``: the one left unfinished, if asked for and
+        still of this pack, else a new one.
+
+        :raises ValueError: the program names a scenario the pack does not have, or there is
+            nothing to play.
+        """
+        state = self._progress.run_state(pack.name) if resume else None
+        if state is not None:
+            try:
+                return Run.resume(state, pack)
+            except ValueError as error:
+                print(f"soccar-play: starting over: {error}", file=sys.stderr)
+        return Run(program, pack)
+
+    def _handle_in_training(self, event: pygame.event.Event, goes_on: bool) -> None:
+        """Training's own keys: go on at once after an attempt, start it over, or step to
+        another scenario. In an experiment the program alone decides."""
+        if goes_on and not self._playing:
+            self._next_attempt()
+            return
+        step = None
+        if event.type == pygame.KEYDOWN and event.key not in self._bindings.keys:
+            step = TRAINING_KEYS.get(event.key)
+        elif event.type == pygame.CONTROLLERBUTTONDOWN and event.button not in self._bindings.pad:
+            step = TRAINING_BUTTONS.get(event.button)
+        if step is None or self._experiment:
+            return
+        if step:
+            self._run.step(step)
+            self._progress.keep_run(self._run)
+            self._progress.save()
+        self._next_attempt()
+
+    def _holds_nothing(self, action: np.ndarray) -> bool:
+        """Whether ``action`` leaves the car alone, as the env reads it: a stick within its
+        deadzone holds nothing."""
+        pad = (pad_from_analog(action) if self._input_mode is InputMode.ANALOG
+               else pad_from_buttons(buttons_from_action(action)))
+        return controls_from_pad(pad, self._session().controller) == NO_CONTROLS
+
+    def _attempt_ended(self) -> None:
+        """Count the attempt that just ended, and set when the next one starts."""
+        sample = self._env.sample()
+        self._run.record(sample["scenario_outcome"], sample["scenario_seconds"],
+                         sample["scenario_reason"])
+        self._progress.add(self._run.pack.name, self._run.results[-1])
+        self._progress.keep_run(self._run)
+        self._progress.save()
+        results = getattr(self._flags, "results", None)
+        if results is not None:
+            results.parent.mkdir(parents=True, exist_ok=True)
+            results.write_text(json.dumps({"provenance": self._env.provenance(),
+                                           "run": self._run.state()}, indent=1) + "\n",
+                               encoding="utf-8")
+        self._next_at = time.perf_counter() + BETWEEN_ATTEMPTS_SECONDS
+
+    def _next_attempt(self) -> None:
+        """Start the attempt the run says is next; when it is through, show what it came to
+        (in an experiment, close the window)."""
+        run = self._run
+        self._next_at = None
+        if not run.finished:
+            self._env.reset(seed=run.seed, options={"scenario": run.current})
+            self._playing, self._let_go = True, False
+            return
+        titles = {scenario.name: scenario.title or scenario.name
+                  for scenario in run.pack.scenarios}
+        lines = [(titles[name], f"{entry['passes']} of {entry['attempts']} passed"
+                  + ("" if entry["best_seconds"] is None
+                     else f"   ·   best {entry['best_seconds']:.2f} s"))
+                 for name, entry in run.summary().items()]
+        if self._experiment:
+            for label, value in lines:
+                print(f"{label}: {value}")
+            self._done = True
+            return
+        self.leave()
+        self.menu.push(summary_screen(self.menu, run.pack.title.upper(), lines))
+
     def _open_pause(self) -> None:
-        solo = self._request is not None and self._request.kind == "solo"
+        solo = self._request is not None and self._request.kind in ("solo", "scenarios")
         pause = Menu(self.menu.settings, self._settings_changed, self._finder,
                      self._settings_file)
 
@@ -683,7 +817,9 @@ class PlayWindow:
                             accept=lambda: self._host_command("end")))
             return rows
 
-        pause.push(pause_screen(pause, resume, leave, host_rows, paused_game=solo))
+        pause.push(pause_screen(pause, resume, leave, host_rows, paused_game=solo,
+                                leaving=("Leave training" if self._run is not None
+                                         else "Leave the match")))
         pause.bottom_back = resume
         self._pause = pause
 
@@ -780,9 +916,12 @@ class PlayWindow:
             (pygame.key.start_text_input if typing else pygame.key.stop_text_input)()
         if active is not None:
             active.tick()
+        if (self._next_at is not None and self._pause is None
+                and time.perf_counter() >= self._next_at):
+            self._next_attempt()
         if self._env is None:
             return self._painter.paint(self.menu.view())
-        solo = self._request is not None and self._request.kind == "solo"
+        solo = self._request is not None and self._request.kind in ("solo", "scenarios")
         self._stepped = self._playing and not (solo and self._pause is not None)
         if self._stepped:
             if self._pause is None:
@@ -791,8 +930,15 @@ class PlayWindow:
                               self._controller, self._bindings)
             else:
                 action = self._env.action_space.sample() * 0
+            if not self._let_go:
+                # What is still held from the attempt before starts nothing: an attempt starts
+                # on the first input after everything was let go of.
+                self._let_go = self._holds_nothing(action)
+                action = action * 0
             _, _, terminated, truncated, _ = self._env.step(action)
             self._playing = not (terminated or truncated)
+            if self._run is not None and not self._playing:
+                self._attempt_ended()
         frame = self._env.render()
         if self._pause is not None:
             return self._painter.paint(self._pause.view(), background=frame)
@@ -805,7 +951,15 @@ class PlayWindow:
 
     def _footer(self) -> str:
         """News over the match: where others join a match hosted here, and what its server
-        says."""
+        says; in training, while an attempt waits or is over, where the run is and its keys."""
+        if self._run is not None:
+            run = self._run
+            if self._experiment or self._env.sample()["phase"] == "play" or run.finished:
+                return ""
+            place = f"{run.position + 1} of {len(run.order)}"
+            if run.program.rounds != 1:
+                place += f", round {run.round + 1}"
+            return f"{place}   ·   R again   ·   N next   ·   P previous   ·   Esc menu"
         if self._host is None:
             return ""
         parts = []
@@ -820,6 +974,8 @@ class PlayWindow:
     def _title(self) -> str:
         if self._env is None:
             return "soccar-gym"
+        if self._run is not None:
+            return f"soccar-gym training: {self._run.pack.title}"
         return caption(self._env.sample(),
                        "quits" if self._experiment else
                        ("opens the menu" if self._playing else "goes back to the menu"))
@@ -901,6 +1057,32 @@ def parser() -> argparse.ArgumentParser:
                             ("stiffness", "0 to 1"), ("transition_speed", "1 to 2")):
         camera.add_argument("--" + name.replace("_", "-"), type=float, dest=name,
                             help=f"{help_text}; default {getattr(defaults, name):g}")
+    training = parser.add_argument_group(
+        "training", "attempts at scenarios: controlled, repeatable situations with a goal")
+    training.add_argument("--scenario", metavar="PACK[/SCENARIO]",
+                          help="play a pack of scenarios, or one scenario of it: a pack's name "
+                               "(see --list-scenarios) or its .toml file")
+    training.add_argument("--list-scenarios", action="store_true",
+                          help="list the packs and their scenarios, and quit")
+    training.add_argument("--passes", type=int, default=1, metavar="N",
+                          help="passes of a scenario before the next one (default 1)")
+    training.add_argument("--attempts", type=int, metavar="N",
+                          help="attempts a scenario gets at most (default: as many as it takes)")
+    training.add_argument("--on-fail", choices=ON_FAIL, default="retry",
+                          help="after a fail: the same scenario again (default), or the next")
+    rounds = training.add_mutually_exclusive_group()
+    rounds.add_argument("--rounds", type=int, default=1, metavar="N",
+                        help="times through the scenarios (default 1)")
+    rounds.add_argument("--loop", action="store_true", help="round after round, without end")
+    training.add_argument("--shuffle", action="store_true",
+                          help="each round in an order of its own, which --seed fixes")
+    training.add_argument("--resume", action="store_true",
+                          help="go on with the pack's run that was left unfinished")
+    training.add_argument("--attempt-start", choices=ATTEMPT_STARTS,
+                          help="an attempt starts on the first input (default), after a "
+                               "countdown of 3 seconds, or at once")
+    training.add_argument("--results", type=Path, metavar="FILE",
+                          help="write the run's attempts, as JSON, after each one")
     lan = parser.add_argument_group("LAN play", "join a match that soccar-server plays")
     lan.add_argument("--join", nargs="?", const="auto", metavar="ADDRESS",
                      help="join the match of the server on this network, or of the one at "
@@ -928,14 +1110,31 @@ def _list_controllers() -> None:
     pygame.quit()
 
 
+def _list_scenarios() -> None:
+    for name, path in pack_files().items():
+        try:
+            pack = load_pack(path)
+        except ValueError as error:
+            print(f"{name}: {error}")
+            continue
+        print(f"{name}: {pack.title}. {pack.description}")
+        for scenario in pack.scenarios:
+            print(f"  {name}/{scenario.name}: {scenario.instructions}")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     flags_parser = parser()
     arguments = flags_parser.parse_args(argv)
     if arguments.list_controllers:
         _list_controllers()
         return
+    if arguments.list_scenarios:
+        _list_scenarios()
+        return
     if arguments.join is None and (arguments.seat or arguments.seats):
         flags_parser.error("--seat and --seats: only with --join")
+    if arguments.scenario is not None and arguments.join is not None:
+        flags_parser.error("--scenario: scenarios are played on this computer, not with --join")
     if arguments.join is not None and arguments.seed is not None:
         flags_parser.error("--seed: a LAN match takes the server's seeds (soccar-server "
                            "--seed)")
@@ -967,6 +1166,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         if request.seat not in setup.seats:
             flags_parser.error(f"--seat {request.seat}: one of the seats players drive, "
                                f"{list(setup.seats)}")
+    elif arguments.scenario is not None:
+        try:
+            pack, _ = find(arguments.scenario)
+            program = Program(passes=arguments.passes, attempts=arguments.attempts,
+                              on_fail=arguments.on_fail,
+                              rounds=None if arguments.loop else arguments.rounds,
+                              shuffle=arguments.shuffle, seed=arguments.seed or 0)
+        except ValueError as error:
+            flags_parser.error(str(error))
+        request = Request("scenarios",
+                          max(scenario.team_size for scenario in pack.scenarios),
+                          scenario=arguments.scenario, program=program,
+                          resume=arguments.resume)
     elif (experiment or arguments.no_menu or arguments.team_size is not None
           or arguments.seconds is not None or arguments.seed is not None):
         request = Request("solo", team_size, seconds, seed=arguments.seed)

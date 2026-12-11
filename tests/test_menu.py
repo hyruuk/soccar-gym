@@ -48,10 +48,10 @@ def value(menu, label):
     return next(row.value for row in menu.view().rows if row.label.startswith(label))
 
 
-def test_the_start_menu_offers_play_host_join_settings_and_quit(saved):
+def test_the_start_menu_offers_play_training_host_join_settings_and_quit(saved):
     labels = [row.label for row in make_menu(saved).view().rows]
-    assert labels == ["Play against bots", "Host a LAN match", "Join a LAN match", "Settings",
-                      "Quit"]
+    assert labels == ["Play against bots", "Training", "Host a LAN match", "Join a LAN match",
+                      "Settings", "Quit"]
 
 
 def test_quit_asks_to_quit(saved):
@@ -61,7 +61,7 @@ def test_quit_asks_to_quit(saved):
 def test_the_selection_skips_lines_that_only_say_something_and_wraps(saved):
     menu = make_menu(saved)
     menu.command(Command.UP)
-    assert menu.view().selected == 4
+    assert menu.view().selected == 5
     menu.command(Command.DOWN)
     assert menu.view().selected == 0
 

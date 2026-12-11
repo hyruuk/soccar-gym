@@ -1,5 +1,5 @@
-"""The play window's menus: the start menu (play against bots, host or join a LAN match, the
-settings) and the pause menu over a match.
+"""The play window's menus: the start menu (play against bots, training, host or join a LAN
+match, the settings) and the pause menu over a match.
 
 A :class:`Menu` is a stack of :class:`Screen`, each a list of :class:`Row`; it takes
 :class:`Command` (from the keyboard, the mouse or a controller, as the play window reads them),
@@ -31,6 +31,9 @@ from .hud import CLOCK_BOX, FONT_FILE, TEAM_COLORS, WHITE  # noqa: E402
 from .lan.connection import find_servers, server_address  # noqa: E402
 from .lan.protocol import Announcement  # noqa: E402
 from .match import Team  # noqa: E402
+from .scenarios.files import Pack, ScenarioFileError, load_pack, pack_files  # noqa: E402
+from .scenarios.program import Program  # noqa: E402
+from .scenarios.progress import Progress  # noqa: E402
 from .settings import (BUTTON_LABELS, DEFAULT_BINDINGS, TEAM_SIZES, Bindings,  # noqa: E402
                        PlaySettings, binding_label, seat_names)
 
@@ -72,11 +75,15 @@ class Command(Enum):
 class Request:
     """What the player asks the play window for.
 
-    :ivar kind: ``solo`` (a match against bots on this computer), ``host`` (start a server
-        here and join it), ``join`` (join a server's match) or ``quit``.
+    :ivar kind: ``solo`` (a match against bots on this computer), ``scenarios`` (attempts at
+        a pack's scenarios), ``host`` (start a server here and join it), ``join`` (join a
+        server's match) or ``quit``.
     :ivar server: the server to join, ``HOST:PORT``.
     :ivar seats: the seats players drive, for a LAN match.
     :ivar seat: the player's own seat, for a LAN match.
+    :ivar scenario: for ``scenarios``, the pack to play: its name, or its file.
+    :ivar program: what of the pack to play, and what follows each attempt.
+    :ivar resume: whether to go on with the pack's run that was left unfinished, if any.
     """
 
     kind: str
@@ -86,6 +93,9 @@ class Request:
     seats: tuple[str, ...] = ()
     seat: str | None = None
     seed: int | None = None
+    scenario: str | None = None
+    program: Program = Program()
+    resume: bool = False
 
 
 QUIT = Request("quit")
@@ -225,11 +235,14 @@ class Menu:
     :param save: what is done with the settings whenever the player changes one.
     :param finder: where the join screen finds servers.
     :param settings_file: where the settings are kept, to say so; None when they are not.
+    :param progress: what the player has done in training, which the training screens show.
     """
 
     def __init__(self, settings: PlaySettings, save: Callable[[PlaySettings], None],
-                 finder: ServerFinder | None = None, settings_file: Path | None = None) -> None:
+                 finder: ServerFinder | None = None, settings_file: Path | None = None,
+                 progress: Progress | None = None) -> None:
         self.settings = settings
+        self.progress = progress or Progress(None)
         self._save = save
         self._finder = finder or ServerFinder()
         self._settings_file = settings_file
@@ -409,6 +422,7 @@ def start_menu(menu: Menu) -> Screen:
     """The menu's first screen."""
     return Screen("SOCCAR-GYM", lambda: [
         Row("Play against bots", accept=lambda: menu.push(solo_screen(menu))),
+        Row("Training", accept=lambda: menu.push(training_screen(menu))),
         Row("Host a LAN match", accept=lambda: menu.push(host_screen(menu))),
         Row("Join a LAN match", accept=lambda: menu.push(join_screen(menu))),
         Row("Settings", accept=lambda: menu.push(settings_screen(menu))),
@@ -440,6 +454,94 @@ def solo_screen(menu: Menu) -> Screen:
     return Screen("PLAY AGAINST BOTS", lambda: [
         *_match_rows(menu), Row("Start", accept=start), Row("Back", accept=menu.pop)],
         subtitle=lambda: "You drive blue's first car; bots drive the others")
+
+
+#: What the training's rounds can be set to; None is round after round, without end.
+TRAINING_ROUNDS = (1, 2, 3, 5, None)
+TRAINING_PASSES = (1, 2, 3, 5, 10)
+
+
+def training_screen(menu: Menu) -> Screen:
+    """The packs of scenarios: soccar-gym's own, then the player's."""
+    def rows() -> list[Row]:
+        rows = []
+        for name, path in pack_files().items():
+            try:
+                pack = load_pack(path)
+            except (ScenarioFileError, OSError) as error:
+                reason = str(error).removeprefix(f"{path}: ")
+                rows.append(Row(f"{path.name}: {reason}"[:90], selectable=False))
+                continue
+            # Only what can be passed counts: free play cannot.
+            graded = [scenario for scenario in pack.scenarios
+                      if scenario.passes or scenario.after_time == "pass"]
+            passed = sum(menu.progress.of(pack.name, scenario.name)["passes"] > 0
+                         for scenario in graded)
+            rows.append(Row(pack.title, f"{passed}/{len(graded)} passed" if graded else "",
+                            accept=lambda pack=pack: menu.push(pack_screen(menu, pack))))
+        return [*rows, Row("Back", accept=menu.pop)]
+
+    return Screen("TRAINING", rows,
+                  subtitle=lambda: "Scenarios: one situation, one goal, as often as you like")
+
+
+@dataclass
+class _TrainingChoice:
+    """How a pack is about to be played."""
+
+    on_fail: str = "retry"
+    passes: int = 1
+    rounds: int | None = 1
+    shuffle: bool = False
+
+    def program(self, scenarios: Sequence[str] = ()) -> Program:
+        return Program(tuple(scenarios), self.passes, None, self.on_fail, self.rounds,
+                       self.shuffle)
+
+    def rows(self) -> list[Row]:
+        def cycle(name: str, options: Sequence[Any]) -> Callable[[int], None]:
+            def change(step: int) -> None:
+                place = options.index(getattr(self, name))
+                setattr(self, name, options[(place + step) % len(options)])
+            return change
+
+        return [Row("After a fail", "Again" if self.on_fail == "retry" else "The next one",
+                    adjust=cycle("on_fail", ("retry", "next"))),
+                Row("Passes for each", str(self.passes), adjust=cycle("passes", TRAINING_PASSES)),
+                Row("Rounds", "Without end" if self.rounds is None else str(self.rounds),
+                    adjust=cycle("rounds", TRAINING_ROUNDS)),
+                Row("Shuffle", _on_off(self.shuffle), adjust=cycle("shuffle", (False, True)))]
+
+
+def pack_screen(menu: Menu, pack: Pack) -> Screen:
+    """A pack: play it whole, go on where it was left, or start at one of its scenarios."""
+    choice = _TrainingChoice()
+    names = [scenario.name for scenario in pack.scenarios]
+    reference = pack.name if pack_files().get(pack.name) == pack.path else str(pack.path)
+
+    def play(first: int = 0, resume: bool = False) -> Request:
+        team_size = max(scenario.team_size for scenario in pack.scenarios)
+        return Request("scenarios", team_size, scenario=reference,
+                       program=choice.program(names[first:] if first else ()), resume=resume)
+
+    def rows() -> list[Row]:
+        rows = []
+        if menu.progress.run_state(pack.name) is not None:
+            rows.append(Row("Go on where you left", accept=lambda: play(resume=True)))
+        rows.append(Row("Play" if len(names) == 1 else "Play them all", accept=play))
+        rows += choice.rows()
+        if len(names) > 1:
+            rows.append(Row("Or start at one of them:", selectable=False))
+        for place, scenario in enumerate(pack.scenarios):
+            done = menu.progress.of(pack.name, scenario.name)
+            best = done["best_seconds"]
+            value = ("not played yet" if not done["attempts"] else "not passed yet"
+                     if best is None else f"passed in {best:.2f} s")
+            rows.append(Row(scenario.title or scenario.name, value,
+                            accept=lambda place=place: play(place)))
+        return [*rows, Row("Back", accept=menu.pop)]
+
+    return Screen(pack.title.upper(), rows, subtitle=lambda: pack.description)
 
 
 @dataclass
@@ -689,12 +791,20 @@ def controls_screen(menu: Menu) -> Screen:
 
 
 def pause_screen(menu: Menu, resume: Callable[[], None], leave: Callable[[], None],
-                 host_rows: Callable[[], list[Row]] = list, paused_game: bool = True) -> Screen:
+                 host_rows: Callable[[], list[Row]] = list, paused_game: bool = True,
+                 leaving: str = "Leave the match") -> Screen:
     """The menu over a match: back to it, the host's commands, leave it, or quit."""
     return Screen("PAUSED" if paused_game else "MENU", lambda: [
-        Row("Resume", accept=resume), *host_rows(), Row("Leave the match", accept=leave),
+        Row("Resume", accept=resume), *host_rows(), Row(leaving, accept=leave),
         Row("Quit", accept=lambda: QUIT)],
         subtitle=lambda: "" if paused_game else "The match goes on meanwhile")
+
+
+def summary_screen(menu: Menu, title: str, lines: Sequence[tuple[str, str]]) -> Screen:
+    """What a training run came to: a line for each scenario played."""
+    return Screen(title, lambda: [
+        *(Row(label, value, selectable=False) for label, value in lines),
+        Row("Back", accept=menu.pop)], subtitle=lambda: "Training done")
 
 
 def _on_off(value: bool) -> str:
