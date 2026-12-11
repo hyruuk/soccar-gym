@@ -14,6 +14,8 @@ player's car did or that happened to the ball during a tick (:data:`MARKS`):
 ``landed``        the player's car came down onto its wheels after
                   :data:`LANDING_AIR_SECONDS` or more in the air
 ``gates``         the player's car passed the last of the scenario's gates, each in its turn
+``save``          :data:`SAVE_SECONDS` after the player's car last touched the ball, the ball
+                  is not moving at the player's goal
 ``wall_touch``    it touched the ball while driving on a wall: on its wheels just before, on a
                   surface steeper than :data:`WALL_DEGREES`
 ``fast_aerial``   an ``aerial_touch`` by a car that jumped twice on its way up: the second
@@ -74,6 +76,9 @@ BALL_REST_Z, CAR_REST_Z = 93.15, 17.0
 AERIAL_BALL_HEIGHT = 250.0
 #: A car lands when its wheels come down after at least this long in the air.
 LANDING_AIR_SECONDS = 0.25
+#: A ball is saved when, this long after the player's car touched it, it does not move at the
+#: player's goal.
+SAVE_SECONDS = 1.0
 #: A car drives on a wall when the surface under its wheels is steeper than this.
 WALL_DEGREES = 60.0
 #: The ball rides on a car while its centre is this far over the car's own, along the car's up
@@ -92,10 +97,10 @@ HALF_FLIP_SECONDS, HALF_FLIP_DEGREES = 1.5, 135.0
 SPEED_FLIP_DEGREES, SPEED_FLIP_SECONDS, SPEED_FLIP_NOSE_DEGREES = (15.0, 50.0), 1.25, 30.0
 #: What a scenario's ``passes`` and ``fails`` may name.
 MARKS = ("goal", "conceded", "touch", "aerial_touch", "ball_landed", "landed", "gates",
-         "wall_touch", "fast_aerial", "carry", "flick", "wavedash", "half_flip", "speed_flip")
+         "save", "wall_touch", "fast_aerial", "carry", "flick", "wavedash", "half_flip", "speed_flip")
 #: The marks that take a ball.
-BALL_MARKS = frozenset({"goal", "conceded", "touch", "aerial_touch", "ball_landed", "wall_touch",
-                        "fast_aerial", "carry", "flick"})
+BALL_MARKS = frozenset({"goal", "conceded", "touch", "aerial_touch", "ball_landed", "save",
+                        "wall_touch", "fast_aerial", "carry", "flick"})
 #: What ``after_time`` may be: fail at 0:00, play on until the ball touches the floor and fail
 #: then, or pass at 0:00.
 AFTER_TIME = ("fail", "until_ball_lands", "pass")

@@ -15,6 +15,7 @@ soccar-play --scenario basics             # the whole pack, once through
 soccar-play --scenario basics/take-off    # one scenario
 soccar-play --scenario basics --passes 3 --shuffle --loop
 soccar-play --scenario my-pack.toml       # a pack of your own, by its file
+soccar-scenarios fetch                    # 295 more packs, the community's: see below
 ```
 
 Or Training in the start menu. An attempt starts on the first input after everything was let
@@ -130,6 +131,8 @@ its path. Lengths are in uu, speeds in uu/s, angles in degrees; yaw 90 faces ora
 [pack]
 title = "My pack"
 description = "What it is for."
+author = "You"                     # optional, like tags and source
+tags = ["Aerials"]                 # what it trains: a collection's packs are picked by tag
 
 [[scenario]]
 name = "high-ball"                 # lower case, digits and dashes
@@ -179,6 +182,7 @@ one_way = false                    # true: only along the normal counts
 | `ball_landed` | the ball came down onto the floor |
 | `landed` | the car came down onto its wheels after 0.25 s or more in the air |
 | `gates` | the car passed the last gate, each in its turn (`gate:1`, `gate:2`... on the way) |
+| `save` | 1 s after the player's car last touched the ball, the ball is not moving at the player's goal |
 | `wall_touch` | it touched the ball while driving on a wall (a surface steeper than 60 degrees) |
 | `fast_aerial` | an `aerial_touch` by a car that jumped twice on its way up (the second jump, not a dodge) |
 | `carry` | the ball rode on the car, on its wheels, for 1 s: 100 to 230 uu over the car along its up axis, less than 110 uu off that axis |
@@ -253,3 +257,51 @@ passed, not how well it can be played.
 A test plays every scenario's example and checks that it passes, in the simulation and through
 the env's analog actions, that doing nothing fails, and, in `mechanics`, that the plain way
 round the mechanic fails too.
+
+## Community packs
+
+Rocket League's players publish training packs: lists of shots, each a ball's start and launch,
+a car's start and a time limit. [rlgym-tools](https://github.com/RLGym/rlgym-tools) holds 297
+of them, decoded. They do not come with soccar-gym; a command fetches them onto this computer:
+
+```bash
+soccar-scenarios fetch       # 11 MB from PyPI, checked against a pinned SHA-256
+soccar-scenarios remove      # delete them again
+```
+
+`fetch` writes 295 packs, 5,416 shots in all, into `community-packs` in your folder of packs
+(`--from FILE` reads the release from a file instead of downloading it). Training in the start
+menu then has a "Community packs" row: its screen lists them by title, and "Show" picks those
+with one tag (Striker, Goalie, Shots, Aerials, Air Dribbles, Wall Shots, ...). Each is played
+like any pack, by its file's name: `soccar-play --scenario wall-shots-1a2b`,
+`SoccarEnv(scenario="wall-shots-1a2b")`; `soccar-play --list-scenarios` lists the names.
+
+What a shot becomes:
+
+| | passes | fails | at 0:00 |
+|---|---|---|---|
+| a striker pack's | `goal` | `conceded` | play goes on until the ball touches the floor, as in the game |
+| a goalie pack's | `save` | `conceded` | passed |
+
+The ball starts where and as fast as the pack says (one set at rest in the air drops, as in the
+game); the car starts at rest on its wheels where the pack puts it, with unlimited boost; the
+attempt starts on your first input.
+
+These packs are not curated, unlike `basics` and `mechanics`:
+
+- Nothing checks that a shot can be scored here, and none has an example to show. Most are
+  made for good players: the pilot of `basics`' examples scores 252 of the 4,642 striker
+  shots, and Beast, the stronger built-in bot, 91 of the 350 striker shots of the first 24
+  packs.
+- 64 shots whose ball or car would start outside this arena (packs made for other maps) are
+  left out, and the 2 packs that have no other shot with them.
+- Doing nothing passes 383 of the 774 goalie shots (the ball is not in the goal when the time
+  runs out), and 42 striker shots score by themselves.
+- They add shots, saves and aerials to practise, not new kinds of goals: a pack tagged
+  "Dribbles" still passes on a goal, not on a `carry`.
+
+The packs are their authors' work. Each converted file names its pack's author, title and
+code; soccar-gym grants no rights over them, and they are for your own practice.
+
+A folder in your folder of packs is a **collection**: its packs are listed on a screen of
+their own, picked by the `tags` of their `[pack]` table. One of your own works the same way.

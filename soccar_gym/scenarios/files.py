@@ -5,6 +5,9 @@
     [pack]
     title = "Basics"
     description = "The first things to learn."
+    author = "soccar-gym"          # these three are optional: who made it, what it trains
+    tags = ["Shots"]               # (a collection's packs are picked by tag), and where it
+    source = ""                    # comes from
 
     [[scenario]]
     name = "open-goal"
@@ -37,7 +40,10 @@
 Lengths are in uu, speeds in uu/s, angular velocities in rad/s, and angles in degrees. A pack is
 named by its file: ``basics.toml`` is the pack ``basics``, and ``basics/open-goal`` one scenario
 of it. The packs that come with soccar-gym are in :data:`BUILT_IN_FOLDER`; a player's own go in
-:func:`user_folder`. A file is read whole and checked before anything is played from it.
+:func:`user_folder`. A folder in the player's folder is a **collection**: many packs kept
+together and listed apart (:func:`collections`), as the community's packs are
+(:mod:`soccar_gym.scenarios.community`); a pack of a collection is named as any other. A file is
+read whole and checked before anything is played from it.
 """
 
 from __future__ import annotations
@@ -58,7 +64,7 @@ from .model import BallStart, CarStart, Gate, Scenario
 BUILT_IN_FOLDER = Path(__file__).resolve().parent / "packs"
 #: Those of them that teach, in the order they teach in; any other comes after, by name.
 TEACHING_ORDER = ("basics", "mechanics")
-_PACK_KEYS = {"title", "description"}
+_PACK_KEYS = {"title", "description", "author", "tags", "source"}
 _SCENARIO_KEYS = {"name", "title", "instructions", "passes", "fails", "time_limit",
                   "after_time", "boost", "unlimited_boost", "pads", "ball_cam", "demo", "ball",
                   "cars", "gates"}
@@ -79,6 +85,9 @@ class Pack:
     :ivar name: the pack's name: its file's, without ``.toml``.
     :ivar sha256: the SHA-256 of the file's bytes.
     :ivar path: the file it was read from.
+    :ivar author: who made it, or "".
+    :ivar tags: what it trains, in its maker's words: a collection's packs are picked by them.
+    :ivar source: where it comes from, or "".
     """
 
     name: str
@@ -87,6 +96,9 @@ class Pack:
     scenarios: tuple[Scenario, ...]
     sha256: str
     path: Path
+    author: str = ""
+    tags: tuple[str, ...] = ()
+    source: str = ""
 
     def index(self, scenario: int | str) -> int:
         """The place in the pack of ``scenario``, given by its name or by its place.
@@ -126,6 +138,18 @@ def pack_files() -> dict[str, Path]:
     return files
 
 
+def collections() -> dict[str, dict[str, Path]]:
+    """The collections in the player's folder, by name: each one's packs, by name."""
+    folder = user_folder()
+    found = {}
+    if folder.is_dir():
+        for collection in sorted(path for path in folder.iterdir() if path.is_dir()):
+            files = {path.stem: path for path in sorted(collection.glob("*.toml"))}
+            if files:
+                found[collection.name] = files
+    return found
+
+
 def find(reference: str) -> tuple[Pack, int | None]:
     """The pack ``reference`` names, and the place of the one scenario it names, if it does.
 
@@ -144,8 +168,15 @@ def find(reference: str) -> tuple[Pack, int | None]:
     else:
         name, _, scenario = reference.partition("/")
         files = pack_files()
+        kept = collections()
+        for collection in kept.values():
+            if name in collection:
+                files.setdefault(name, collection[name])
         if name not in files:
-            raise ValueError(f"scenario {reference!r}: no pack {name!r} among {sorted(files)}")
+            raise ValueError(f"scenario {reference!r}: no pack {name!r} among "
+                             f"{sorted(pack_files())}"
+                             + "".join(f", nor among the {len(packs)} of {collection}"
+                                       for collection, packs in kept.items()))
         path = files[name]
     pack = load_pack(path)
     return pack, (pack.index(scenario) if scenario else None)
@@ -183,12 +214,16 @@ def load_pack(path: Path) -> Pack:
         if twice:
             raise ValueError(f"scenarios {twice} are there twice")
         title, description = header.get("title", path.stem), header.get("description", "")
-        if not isinstance(title, str) or not isinstance(description, str):
-            raise ValueError("[pack]: title and description are text")
+        author, source, tags = (header.get("author", ""), header.get("source", ""),
+                                header.get("tags", []))
+        if not all(isinstance(text, str) for text in (title, description, author, source)):
+            raise ValueError("[pack]: title, description, author and source are text")
+        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+            raise ValueError("[pack]: tags are a list of texts")
     except ValueError as error:
         raise ScenarioFileError(f"{path}: {error}") from None
     return Pack(path.stem, title, description, tuple(scenarios),
-                hashlib.sha256(data).hexdigest(), path)
+                hashlib.sha256(data).hexdigest(), path, author, tuple(tags), source)
 
 
 def _table(value: Any, what: str) -> Mapping[str, Any]:

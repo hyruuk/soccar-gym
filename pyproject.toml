@@ -32,6 +32,7 @@ rlbot = [
 soccar-play = "soccar_gym.play:main"
 soccar-server = "soccar_gym.lan.server:main"
 soccar-bots = "soccar_gym.bots.cli:main"
+soccar-scenarios = "soccar_gym.scenarios.cli:main"
 
 [project.urls]
 Repository = "https://github.com/hyruuk/soccar-gym"

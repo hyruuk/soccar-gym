@@ -112,6 +112,20 @@ def test_a_pack_and_one_of_its_scenarios_are_found_by_path_and_by_name(pack_file
     assert (pack.index("first"), pack.index(1)) == (0, 1)
 
 
+def test_a_pack_says_who_made_it_what_it_trains_and_where_it_comes_from(tmp_path):
+    path = tmp_path / "theirs.toml"
+    path.write_text(PACK.replace('title = "Two shots"', 'title = "Two shots"\nauthor = "Ada"\n'
+                                 'tags = ["Shots", "Aerials"]\nsource = "a training pack"'))
+    pack = load_pack(path)
+    assert (pack.author, pack.tags, pack.source) == ("Ada", ("Shots", "Aerials"),
+                                                     "a training pack")
+    path.write_text(PACK)
+    assert (load_pack(path).author, load_pack(path).tags, load_pack(path).source) == ("", (), "")
+    path.write_text(PACK.replace('title = "Two shots"', 'title = "Two shots"\ntags = "Shots"'))
+    with pytest.raises(ScenarioFileError, match="tags are a list of texts"):
+        load_pack(path)
+
+
 def test_a_pack_of_the_players_does_not_hide_one_of_soccar_gyms(pack_file):
     user_folder().mkdir(parents=True)
     (user_folder() / "basics.toml").write_text(PACK)
@@ -144,7 +158,8 @@ def test_a_reference_to_nothing_is_refused(reference, problem):
     ('name = "second"', 'name = "first"', r"scenarios \['first'\] are there twice"),
     ("[scenario.ball]\nposition = [100, 2000, 300]", "[scenario.ball]\nposition = [100, 2000]",
      "scenario first: .*position"),
-    ("[pack]", "[pack]\nauthor = 3", r"\[pack\] has no \['author'\]"),
+    ("[pack]", "[pack]\nmaker = 3", r"\[pack\] has no \['maker'\]"),
+    ("[pack]", "[pack]\nauthor = 3", r"\[pack\]: title, description, author and source are"),
     ('[[scenario]]\nname = "first"', '[[scenario]]', "scenario number 1: it has no name"),
     ("[pack]", "[pack", "not a TOML file"),
 ])

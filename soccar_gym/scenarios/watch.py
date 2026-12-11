@@ -17,7 +17,7 @@ from ..controls import NO_CONTROLS, Controls
 from ..match import TICKS_PER_SECOND, Car, Team, TickEvents
 from .model import (AERIAL_BALL_HEIGHT, BALL_REST_Z, CAR_REST_Z, CARRY_ABOVE, CARRY_BESIDE,
                     CARRY_SECONDS, FLICK_SECONDS, FLICK_SPEED_GAIN, HALF_FLIP_DEGREES,
-                    HALF_FLIP_SECONDS, LANDING_AIR_SECONDS, PLAYER, SPEED_FLIP_DEGREES,
+                    HALF_FLIP_SECONDS, LANDING_AIR_SECONDS, PLAYER, SAVE_SECONDS, SPEED_FLIP_DEGREES,
                     SPEED_FLIP_NOSE_DEGREES, SPEED_FLIP_SECONDS, WALL_DEGREES, WAVEDASH_SECONDS,
                     WAVEDASH_SPEED_GAIN, Gate, Scenario, Vector)
 
@@ -31,6 +31,7 @@ _CAR_ON_WHEELS_Z = CAR_REST_Z + 10.0
 #: A dodge counts as backward when this much of it, at least, goes that way.
 _BACKWARD_SHARE = 0.7
 _CARRY_TICKS = round(CARRY_SECONDS * TICKS_PER_SECOND)
+_SAVE_TICKS = round(SAVE_SECONDS * TICKS_PER_SECOND)
 
 
 @dataclass
@@ -100,6 +101,9 @@ class Watch:
         self._ball_speed = 0.0 if scenario.ball is None else math.hypot(*scenario.ball.velocity)
         self._carry_ticks = 0
         self._carried_at: int | None = None
+        self._touched_at: int | None = None
+        #: The way along y to the player's own goal.
+        self._own_goal = -1.0 if player.team is Team.BLUE else 1.0
 
     def __call__(self, arena: SoccarArena, events: TickEvents,
                  controls: Mapping[Car, Controls], physics_ran: bool) -> ScenarioEvents:
@@ -145,6 +149,11 @@ class Watch:
             if self._on_wall:
                 marks.add("wall_touch")
             self._watch_flick(arena, marks)
+            self._touched_at = self._tick
+        if (self._touched_at is not None and self._tick - self._touched_at >= _SAVE_TICKS
+                and arena.ball.vel.y * self._own_goal <= 0.0 and not self._ball_in_goal):
+            marks.add("save")
+            self._touched_at = None
         self._on_wall = (state.is_on_ground
                          and axes.up.z < math.cos(math.radians(WALL_DEGREES)))
         self._jumped_twice = not state.is_on_ground and (self._jumped_twice

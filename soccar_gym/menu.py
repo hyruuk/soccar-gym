@@ -16,7 +16,8 @@ import os
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
@@ -34,7 +35,8 @@ from .hud import CLOCK_BOX, FONT_FILE, TEAM_COLORS, WHITE  # noqa: E402
 from .lan.connection import find_servers, server_address  # noqa: E402
 from .lan.protocol import Announcement  # noqa: E402
 from .match import Team  # noqa: E402
-from .scenarios.files import Pack, ScenarioFileError, load_pack, pack_files  # noqa: E402
+from .scenarios.files import (Pack, ScenarioFileError, collections,  # noqa: E402
+                              load_pack, pack_files)
 from .scenarios.program import Program  # noqa: E402
 from .scenarios.progress import Progress  # noqa: E402
 from .settings import (BUTTON_LABELS, DEFAULT_BINDINGS, TEAM_SIZES, Bindings,  # noqa: E402
@@ -535,28 +537,69 @@ TRAINING_ROUNDS = (1, 2, 3, 5, None)
 TRAINING_PASSES = (1, 2, 3, 5, 10)
 
 
+def _pack_row(menu: Menu, pack: Pack) -> Row:
+    """A pack's row: its title, and how much of it was passed."""
+    # Only what can be passed counts: free play cannot.
+    graded = [scenario for scenario in pack.scenarios
+              if scenario.passes or scenario.after_time == "pass"]
+    passed = sum(menu.progress.of(pack.name, scenario.name)["passes"] > 0 for scenario in graded)
+    return Row(pack.title, f"{passed}/{len(graded)} passed" if graded else "",
+               accept=lambda: menu.push(pack_screen(menu, pack)))
+
+
+def _collection_title(name: str) -> str:
+    """A collection's folder's name as a title: ``community-packs`` is "Community packs"."""
+    return name.replace("-", " ").replace("_", " ").capitalize()
+
+
 def training_screen(menu: Menu) -> Screen:
-    """The packs of scenarios: soccar-gym's own, then the player's."""
+    """The packs of scenarios: soccar-gym's own, then the player's, then the player's
+    collections, each a screen of its own."""
     def rows() -> list[Row]:
         rows = []
-        for name, path in pack_files().items():
+        for path in pack_files().values():
             try:
-                pack = load_pack(path)
+                rows.append(_pack_row(menu, load_pack(path)))
             except (ScenarioFileError, OSError) as error:
                 reason = str(error).removeprefix(f"{path}: ")
                 rows.append(Row(f"{path.name}: {reason}"[:90], selectable=False))
-                continue
-            # Only what can be passed counts: free play cannot.
-            graded = [scenario for scenario in pack.scenarios
-                      if scenario.passes or scenario.after_time == "pass"]
-            passed = sum(menu.progress.of(pack.name, scenario.name)["passes"] > 0
-                         for scenario in graded)
-            rows.append(Row(pack.title, f"{passed}/{len(graded)} passed" if graded else "",
-                            accept=lambda pack=pack: menu.push(pack_screen(menu, pack))))
+        for name, files in collections().items():
+            rows.append(Row(_collection_title(name), f"{len(files)} packs",
+                            accept=lambda name=name, files=files: menu.push(
+                                collection_screen(menu, name, files))))
         return [*rows, Row("Back", accept=menu.pop)]
 
     return Screen("TRAINING", rows,
                   subtitle=lambda: "Scenarios: one situation, one goal, as often as you like")
+
+
+def collection_screen(menu: Menu, name: str, files: Mapping[str, Path]) -> Screen:
+    """A collection: its packs by title, all of them or those with one tag. The files are read
+    once, when the screen opens; one that does not make a pack is left out."""
+    packs = []
+    for path in files.values():
+        try:
+            packs.append(load_pack(path))
+        except (ScenarioFileError, OSError):
+            continue
+    packs.sort(key=lambda pack: (pack.title.lower(), pack.name))
+    counts = Counter(tag for pack in packs for tag in dict.fromkeys(pack.tags))
+    # The tags most packs have come first; "" shows every pack.
+    tags = ["", *sorted(counts, key=lambda tag: (-counts[tag], tag))]
+    shown = [""]
+
+    def change(step: int) -> None:
+        shown[0] = tags[(tags.index(shown[0]) + step) % len(tags)]
+
+    def rows() -> list[Row]:
+        tag = shown[0]
+        chosen = [pack for pack in packs if not tag or tag in pack.tags]
+        show = Row("Show", f"{tag or 'All'} ({len(chosen)})", adjust=change)
+        return [show, *(_pack_row(menu, pack) for pack in chosen), Row("Back", accept=menu.pop)]
+
+    return Screen(_collection_title(name).upper(), rows,
+                  subtitle=lambda: "Left and right pick what is shown. Not curated: "
+                                   "a shot may be impossible")
 
 
 @dataclass

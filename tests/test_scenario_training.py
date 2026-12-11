@@ -98,6 +98,39 @@ def test_a_pack_of_the_players_is_played_from_its_file_and_a_broken_one_says_why
     assert choose(menu, "Play").scenario == "mine"
 
 
+def test_a_collection_is_a_screen_of_its_own_whose_packs_are_picked_by_tag():
+    folder = user_folder() / "community-packs"
+    folder.mkdir(parents=True)
+    pack = ('[pack]\ntitle = "{}"\ntags = [{}]\n[[scenario]]\nname = "shot-01"\n'
+            'passes = ["goal"]\n[scenario.cars.blue1]\nposition = [0, 0, 17]\n')
+    (folder / "b.toml").write_text(pack.format("Saves", '"Goalie", "Saves"'))
+    (folder / "a.toml").write_text(pack.format("wall shots", '"Striker"'))
+    (folder / "c.toml").write_text(pack.format("Aerials", '"Striker", "Aerials"'))
+    (folder / "broken.toml").write_text("[[scenario]]\n")
+    progress = Progress(None)
+    progress.add("c", Attempt("shot-01", "passed", 2.5, "goal"))
+    menu = make_menu(progress)
+    choose(menu, "Training")
+    assert [(row.label, row.value) for row in menu.view().rows][3:] == [
+        ("Community packs", "4 packs"), ("Back", "")]
+    choose(menu, "Community packs")
+    assert menu.view().title == "COMMUNITY PACKS"
+    # By title; a file that makes no pack is not listed.
+    assert [(row.label, row.value) for row in menu.view().rows] == [
+        ("Show", "All (3)"), ("Aerials", "1/1 passed"), ("Saves", "0/1 passed"),
+        ("wall shots", "0/1 passed"), ("Back", "")]
+    adjust(menu, "Show")
+    assert [row.label for row in menu.view().rows] == ["Show", "Aerials", "wall shots", "Back"]
+    assert value(menu, "Show") == "Striker (2)"
+    adjust(menu, "Show", Command.LEFT)
+    adjust(menu, "Show", Command.LEFT)
+    assert value(menu, "Show") == "Saves (1)"
+    choose(menu, "Saves")
+    assert menu.view().title == "SAVES"
+    request = choose(menu, "Play")
+    assert find(request.scenario)[0].path == folder / "b.toml"
+
+
 def test_the_menu_shows_what_was_passed_and_offers_to_go_on_with_a_run():
     progress = Progress(None)
     run = Run(Program(), PACK)

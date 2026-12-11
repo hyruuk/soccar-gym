@@ -31,3 +31,5 @@ jobs:
         run: uvx --from . soccar-play --help
       - name: The bots command installs with the release of RLBot's pack it pins
         run: uvx --from . soccar-bots --help
+      - name: The scenarios command installs
+        run: uvx --from . soccar-scenarios --help

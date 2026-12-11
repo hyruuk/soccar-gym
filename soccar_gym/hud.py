@@ -37,6 +37,7 @@ PASSED, FAILED = (80, 220, 110), (240, 70, 60)
 REASONS = {"goal": "Goal", "conceded": "Goal conceded", "touch": "Touched the ball",
            "aerial_touch": "Touched the ball in the air", "ball_landed": "The ball landed",
            "landed": "Landed", "gates": "Through every ring", "time": "Out of time",
+           "save": "Saved",
            "wall_touch": "Touched the ball from the wall", "fast_aerial": "Fast aerial",
            "carry": "Carried the ball", "flick": "Flick", "wavedash": "Wavedash",
            "half_flip": "Half-flip", "speed_flip": "Speed flip"}

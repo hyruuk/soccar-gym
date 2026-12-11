@@ -114,6 +114,7 @@ from .menu import (Command, Menu, MenuPainter, Request, Row, ServerFinder,  # no
                    pause_screen, start_menu)
 from .pacing import wait_for  # noqa: E402
 from .scenarios.demos import driver_for  # noqa: E402
+from .scenarios.files import collections as pack_collections  # noqa: E402
 from .scenarios.files import find, load_pack, pack_files  # noqa: E402
 from .scenarios.program import ON_FAIL, Program, Run  # noqa: E402
 from .scenarios.progress import FILE_NAME as PROGRESS_FILE_NAME  # noqa: E402
@@ -1214,6 +1215,16 @@ def _list_scenarios() -> None:
         print(f"{name}: {pack.title}. {pack.description}")
         for scenario in pack.scenarios:
             print(f"  {name}/{scenario.name}: {scenario.instructions}")
+    for collection, files in pack_collections().items():
+        print(f"{collection}: a collection of {len(files)} packs, each named as a pack is")
+        for name, path in files.items():
+            try:
+                pack = load_pack(path)
+            except ValueError as error:
+                print(f"  {name}: {error}")
+                continue
+            print(f"  {name}: {pack.title}. {pack.description} {len(pack.scenarios)} scenarios, "
+                  f"shot-01 on.")
 
 
 def main(argv: Sequence[str] | None = None) -> None:

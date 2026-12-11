@@ -78,6 +78,25 @@ def test_a_speed_flips_dodge_is_diagonal(degrees, counts):
     assert ("speed_flip" in marks_of(scenario, SpeedFlip(degrees=degrees))) is counts
 
 
+def at_blues_goal(car, yaw, launch=(0.0, -800.0, 0.0)):
+    """A ball before blue's goal, rolling at it unless ``launch`` says otherwise."""
+    return Scenario("save", {PLAYER: CarStart(car, yaw)},
+                    BallStart((0, -2000, 93.15), launch), passes=("save",),
+                    fails=("conceded",), time_limit=8.0, after_time="pass")
+
+
+def test_a_ball_sent_back_from_the_goal_is_saved_a_second_after_the_touch():
+    marks = marks_of(at_blues_goal((0, -4500, 17), FACING_ORANGE), DriveAtBall())
+    assert marks["save"] >= marks["touch"] + 59 and "conceded" not in marks
+
+
+def test_a_ball_let_in_or_driven_into_the_own_goal_is_not_saved():
+    assert set(marks_of(at_blues_goal((3000, 0, 17), FACING_ORANGE), Idle())) == {"conceded"}
+    own_goal = marks_of(at_blues_goal((0, -500, 17), -FACING_ORANGE, launch=(0.0, 0.0, 0.0)),
+                        DriveAtBall())
+    assert "touch" in own_goal and "conceded" in own_goal and "save" not in own_goal
+
+
 def test_marks_that_take_a_ball_are_refused_without_one():
     for mark in ("wall_touch", "fast_aerial", "carry", "flick"):
         assert mark in MARKS
