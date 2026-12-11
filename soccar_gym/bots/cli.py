@@ -24,12 +24,14 @@ def parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
     fetching = commands.add_parser(
         "fetch", help="download the pack and unpack it",
-        description=f"Download release {release.tag} of RLBot's pack for this platform, check "
-                    "it against its pinned SHA-256 and unpack it. The pack is about 1 GB of "
-                    "other people's prebuilt programs; fetching runs none of them.")
-    fetching.add_argument("--from", dest="archive_file", type=Path, metavar="ARCHIVE",
-                          help="a copy of the release's archive for this platform, to use in "
-                               "place of downloading it")
+        description=f"Download release {release.tag} of RLBot's pack for this platform, and "
+                    "PyTorch's libraries that its C++ bots load, check each archive against "
+                    "its pinned SHA-256 and unpack them. This is more than 1 GB of other "
+                    "people's prebuilt programs; fetching runs none of them.")
+    fetching.add_argument("--from", dest="archive_files", type=Path, metavar="ARCHIVE",
+                          action="append", default=[],
+                          help="a copy of one of the release's archives for this platform, to "
+                               "use in place of downloading it; give it once for each copy")
     commands.add_parser("list", help="list the fetched pack's bots",
                         description="List the fetched pack's bots: agent id, name, whether "
                                     "one program drives a whole team (hivemind), licence file "
@@ -43,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     release = store.pinned_release()
     try:
         if arguments.command == "fetch":
-            pack = store.fetch(store.store_path(), release, arguments.archive_file)
+            pack = store.fetch(store.store_path(), release, arguments.archive_files)
             print(f"RLBot's pack {release.tag} is in {pack}: "
                   f"{len(store.packed_bots(pack))} bots")
         else:

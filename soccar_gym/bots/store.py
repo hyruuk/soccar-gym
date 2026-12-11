@@ -2,14 +2,16 @@
 
 RLBot publishes a pack of the community's bots, every one prebuilt, as one archive a platform
 (https://github.com/RLBot/botpack). A bot is a folder with a ``bot.toml`` that names it and
-says how its program is started. ``botpack.toml``, next to this module, pins the release that
-soccar-gym fetches: its tag, and each platform's archive by its size and SHA-256.
+says how its program is started. The pack's C++ bots load PyTorch's libraries, which are not
+in it: RLBot installs them from an archive of their own, into the pack's folder.
+``botpack.toml``, next to this module, pins the release that soccar-gym fetches: its tag, and
+each platform's archives, the pack's and the libraries', by size and SHA-256.
 
-:func:`fetch` downloads the pinned archive, or takes it from a file, checks it against the pin
-and unpacks it in the store, this computer's folder for bots. Nothing in the pack is moved or
-renamed: its bots find what they share, PyTorch's libraries, by relative paths.
-:func:`packed_bots` reads the ``bot.toml`` files of a fetched pack, as RLBot's server reads
-them (its ``ConfigParser``).
+:func:`fetch` downloads the pinned archives, or takes them from files, checks them against
+the pins and unpacks them into one folder of the store, this computer's folder for bots.
+Nothing in them is moved or renamed: the bots find the libraries from where they are, as
+under RLBot. :func:`packed_bots` reads the ``bot.toml`` files of a fetched pack, as RLBot's
+server reads them (its ``ConfigParser``).
 
 The pack is other people's programs. Fetching and listing it runs none of them.
 """
@@ -23,10 +25,9 @@ import platform as platform_module
 import shutil
 import sys
 import tarfile
-import tempfile
 import tomllib
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,13 +71,15 @@ def platform_name() -> str:
 
 @dataclass(frozen=True)
 class PackArchive:
-    """One platform's archive of a release of the pack.
+    """One archive of a release of the pack, for one platform.
 
+    :ivar name: what it holds, for a line of progress.
     :ivar url: where it is downloaded from.
     :ivar size: its size (bytes).
     :ivar sha256: its SHA-256, in hexadecimal.
     """
 
+    name: str
     url: str
     size: int
     sha256: str
@@ -84,17 +87,18 @@ class PackArchive:
 
 @dataclass(frozen=True)
 class PackRelease:
-    """A release of the pack.
+    """A release of the pack, with what its bots need to run.
 
     :ivar tag: its tag, such as ``r-60``.
-    :ivar archives: its archive for each platform that has one, by the platform's name.
+    :ivar archives: by platform name, the archives that make the release there: the pack's,
+        then those of what its bots need.
     """
 
     tag: str
-    archives: Mapping[str, PackArchive]
+    archives: Mapping[str, tuple[PackArchive, ...]]
 
-    def archive(self, platform: str | None = None) -> PackArchive:
-        """The archive for ``platform``, this computer's when None.
+    def platform_archives(self, platform: str | None = None) -> tuple[PackArchive, ...]:
+        """The archives for ``platform``, this computer's when None.
 
         :raises StoreError: the pack is not built for it.
         """
@@ -109,8 +113,9 @@ def pinned_release() -> PackRelease:
     """The release of the pack that this version of soccar-gym fetches."""
     pins = tomllib.loads(PINNED_RELEASE_FILE.read_text(encoding="utf-8"))
     return PackRelease(pins["tag"], {
-        platform: PackArchive(archive["url"], archive["size"], archive["sha256"])
-        for platform, archive in pins["archives"].items()})
+        platform: tuple(PackArchive(archive["name"], archive["url"], archive["size"],
+                                    archive["sha256"]) for archive in archives)
+        for platform, archives in pins["archives"].items()})
 
 
 def pack_path(store: Path, release: PackRelease) -> Path:
@@ -118,21 +123,23 @@ def pack_path(store: Path, release: PackRelease) -> Path:
     return store / "botpack" / release.tag
 
 
-def fetch(store: Path, release: PackRelease, archive_file: Path | None = None,
+def fetch(store: Path, release: PackRelease, archive_files: Sequence[Path] = (),
           platform: str | None = None, report: Callable[[str], None] = print) -> Path:
     """Put ``release`` in ``store``, unless it is there already, and return its folder.
 
-    The platform's archive is downloaded, or read from ``archive_file``; either way it must
-    have the size and the SHA-256 the release pins. It is unpacked beside the folder it then
-    becomes, so a pack that is there is whole. Whatever fails, nothing is left of the attempt.
+    Each of the platform's archives is read from the one of ``archive_files`` that has its
+    size and SHA-256, or downloaded, and must then have them too. They are unpacked into one
+    folder, beside the folder it then becomes, so a release that is there is whole. Whatever
+    fails, nothing is left of the attempt; what a killed attempt leaves, the next one clears.
 
-    :param archive_file: a copy of the platform's archive, to use in place of a download.
+    :param archive_files: copies of the platform's archives, to use in place of downloads.
     :param platform: the platform to fetch for; this computer's when None.
     :param report: called with each line of progress.
-    :raises StoreError: the pack is not built for the platform; the archive cannot be had, is
-        not the pinned one, or has a member that would land outside the pack's folder.
+    :raises StoreError: the pack is not built for the platform; a file is none of the
+        release's archives; an archive cannot be had, is not the pinned one, or has a member
+        that would land outside the release's folder.
     """
-    archive = release.archive(platform)
+    archives = release.platform_archives(platform)
     pack = pack_path(store, release)
     if pack.is_dir():
         report(f"RLBot's pack {release.tag} is already in {pack}")
@@ -140,36 +147,49 @@ def fetch(store: Path, release: PackRelease, archive_file: Path | None = None,
     if not hasattr(tarfile, "data_filter"):
         raise StoreError("this Python does not check where an archive's files land: fetching "
                          "needs Python 3.11.4 or later")
+    given = {}
+    for archive_file in archive_files:
+        report(f"checking {archive_file}")
+        measured = _measured(archive_file)
+        archive = next((archive for archive in archives
+                        if (archive.size, archive.sha256.lower()) == measured), None)
+        if archive is None:
+            raise StoreError(
+                f"{archive_file} is none of the pinned archives of {release.tag}: it has "
+                f"{measured[0]} bytes and the SHA-256 {measured[1]}, and they have "
+                + "; ".join(f"{archive.size} bytes and {archive.sha256} ({archive.name})"
+                            for archive in archives))
+        given[archive] = archive_file
     pack.parent.mkdir(parents=True, exist_ok=True)
-    downloaded = None
+    unpacking = pack.parent / f"{release.tag}.unpacking"
+    download = pack.parent / f"{release.tag}.download"
+    shutil.rmtree(unpacking, ignore_errors=True)       # What a fetch that was killed left.
     try:
-        if archive_file is None:
-            archive_file = downloaded = pack.parent / f"{release.tag}.download"
-            _download(archive, archive_file, report)
-        else:
-            report(f"checking {archive_file}")
-            _check(archive, archive_file)
-        report(f"unpacking in {pack}")
-        unpacking = Path(tempfile.mkdtemp(prefix=f"{release.tag}.", suffix=".unpacking",
-                                          dir=pack.parent))
-        try:
-            with tarfile.open(archive_file) as tar:
-                # The filter refuses a member that would land outside the folder, by its
-                # path or through a link, and one that is a device.
-                tar.extractall(unpacking, filter="data")
-            unpacking.rename(pack)
-        except (tarfile.TarError, OSError, EOFError) as error:
-            raise StoreError(f"the pack's archive cannot be unpacked: {error}") from error
-        finally:
-            shutil.rmtree(unpacking, ignore_errors=True)
+        unpacking.mkdir()
+        for archive in archives:
+            archive_file = given.get(archive)
+            if archive_file is None:
+                archive_file = download
+                _download(archive, download, report)
+            report(f"unpacking {archive.name} in {pack}")
+            try:
+                with tarfile.open(archive_file) as tar:
+                    # The filter refuses a member that would land outside the folder, by its
+                    # path or through a link, and one that is a device.
+                    tar.extractall(unpacking, filter="data")
+            except (tarfile.TarError, OSError, EOFError) as error:
+                raise StoreError(f"the archive of {archive.name} cannot be unpacked: "
+                                 f"{error}") from error
+            download.unlink(missing_ok=True)
+        unpacking.rename(pack)
     finally:
-        if downloaded is not None:
-            downloaded.unlink(missing_ok=True)
+        download.unlink(missing_ok=True)
+        shutil.rmtree(unpacking, ignore_errors=True)
     return pack
 
 
 def _download(archive: PackArchive, target: Path, report: Callable[[str], None]) -> None:
-    report(f"downloading {archive.url} ({archive.size / 1e6:,.0f} MB)")
+    report(f"downloading {archive.name}, {archive.size / 1e6:,.0f} MB, from {archive.url}")
     digest = hashlib.sha256()
     size = reported = 0
     try:
@@ -184,10 +204,14 @@ def _download(archive: PackArchive, target: Path, report: Callable[[str], None])
                     reported = size
     except (OSError, http.client.HTTPException) as error:
         raise StoreError(f"{archive.url} cannot be downloaded: {error}") from error
-    _compare(archive, size, digest.hexdigest(), archive.url)
+    if (size, digest.hexdigest()) != (archive.size, archive.sha256.lower()):
+        raise StoreError(f"{archive.url} is not the pinned archive of {archive.name}: it has "
+                         f"{size} bytes and the SHA-256 {digest.hexdigest()}, where "
+                         f"{archive.size} bytes and {archive.sha256} are pinned")
 
 
-def _check(archive: PackArchive, file_path: Path) -> None:
+def _measured(file_path: Path) -> tuple[int, str]:
+    """A file's size (bytes) and its SHA-256."""
     digest = hashlib.sha256()
     size = 0
     try:
@@ -197,14 +221,7 @@ def _check(archive: PackArchive, file_path: Path) -> None:
                 size += len(chunk)
     except OSError as error:
         raise StoreError(f"{file_path} cannot be read: {error}") from error
-    _compare(archive, size, digest.hexdigest(), str(file_path))
-
-
-def _compare(archive: PackArchive, size: int, sha256: str, source: str) -> None:
-    if (size, sha256) != (archive.size, archive.sha256.lower()):
-        raise StoreError(f"{source} is not the pack's pinned archive: it has {size} bytes and "
-                         f"the SHA-256 {sha256}, where {archive.size} bytes and "
-                         f"{archive.sha256} are pinned")
+    return size, digest.hexdigest()
 
 
 @dataclass(frozen=True)

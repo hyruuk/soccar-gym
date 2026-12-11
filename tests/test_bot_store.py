@@ -47,26 +47,39 @@ PACK = {
 }
 
 
-def _archive(folder, files=PACK, members=()):
-    """An archive of ``files``, each a name and its text, then of ``members``; and the release
-    that pins it for Linux, to be downloaded from where it is."""
-    path = folder / "botpack_x86_64-linux.tar.xz"
+#: What the pack's bots need, in an archive of its own.
+LIBRARIES = {"torch-archive/torch/lib/libtorch_cpu.so": "ELF"}
+
+
+def _archive(folder, files=PACK, members=(), name="botpack_x86_64-linux.tar.xz"):
+    """An archive of ``files``, each a name and its text, then of ``members``."""
+    path = folder / name
     with tarfile.open(path, "w:xz") as tar:
-        for name, text in files.items():
-            member = tarfile.TarInfo(name)
+        for file_name, text in files.items():
+            member = tarfile.TarInfo(file_name)
             member.size = len(text.encode())
-            member.mode = 0o755 if name == "Alpha/alpha" else 0o644
+            member.mode = 0o755 if file_name == "Alpha/alpha" else 0o644
             tar.addfile(member, io.BytesIO(text.encode()))
         for member in members:
             tar.addfile(member, io.BytesIO(b"x" * member.size))
-    return path, _release(path)
+    return path
 
 
-def _release(path, **pinned):
+def _pin(path, **pinned):
+    """The archive in the file ``path``, as a release pins it: to be downloaded from there."""
     data = path.read_bytes()
-    pin = {"url": path.as_uri(), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-           **pinned}
-    return PackRelease("r-test", {LINUX: PackArchive(**pin)})
+    return PackArchive(**{"name": path.stem, "url": path.as_uri(), "size": len(data),
+                          "sha256": hashlib.sha256(data).hexdigest(), **pinned})
+
+
+def _release(*archives):
+    return PackRelease("r-test", {LINUX: tuple(archives)})
+
+
+def _pack(folder, **arguments):
+    """The small pack's archive, and the release that is that archive alone."""
+    path = _archive(folder, **arguments)
+    return path, _release(_pin(path))
 
 
 def _left(store_folder):
@@ -82,13 +95,17 @@ def _quiet(line):
 def test_the_pinned_release_has_an_archive_for_linux_and_one_for_windows():
     release = pinned_release()
     assert set(release.archives) == {LINUX, WINDOWS}
-    for archive in release.archives.values():
-        assert archive.url.startswith(
+    for archives in release.archives.values():
+        pack, libraries = archives
+        assert pack.url.startswith(
             f"https://github.com/RLBot/botpack/releases/download/{release.tag}/")
-        assert archive.size > 0 and len(archive.sha256) == 64 and int(archive.sha256, 16) > 0
-    assert release.archive(WINDOWS) is release.archives[WINDOWS]
+        assert libraries.url.startswith("https://github.com/VirxEC/pytorch-archive/releases/")
+        for archive in archives:
+            assert archive.name and archive.size > 0
+            assert len(archive.sha256) == 64 and int(archive.sha256, 16) > 0
+    assert release.platform_archives(WINDOWS) is release.archives[WINDOWS]
     with pytest.raises(StoreError, match="not built for macos-arm64: it is built for linux"):
-        release.archive("macos-arm64")
+        release.platform_archives("macos-arm64")
 
 
 def test_the_store_is_the_folder_the_environment_names_else_the_platforms_own(tmp_path,
@@ -102,7 +119,7 @@ def test_the_store_is_the_folder_the_environment_names_else_the_platforms_own(tm
 
 
 def test_a_downloaded_pack_is_unpacked_as_it_is_laid_out_and_only_once(tmp_path):
-    archive, release = _archive(tmp_path)
+    archive, release = _pack(tmp_path)
     store_folder = tmp_path / "store"
     lines = []
     pack = fetch(store_folder, release, platform=LINUX, report=lines.append)
@@ -113,7 +130,8 @@ def test_a_downloaded_pack_is_unpacked_as_it_is_laid_out_and_only_once(tmp_path)
         assert os.access(pack / "Alpha" / "alpha", os.X_OK)
         assert not os.access(pack / "Alpha" / "bot.toml", os.X_OK)
     assert [entry.name for entry in pack.parent.iterdir()] == ["r-test"]   # No download left.
-    assert lines[0].startswith("downloading file:") and lines[-1] == f"unpacking in {pack}"
+    assert lines[0].startswith("downloading botpack_x86_64-linux.tar, 0 MB, from file:")
+    assert lines[-1] == f"unpacking botpack_x86_64-linux.tar in {pack}"
     (pack / "Alpha" / "alpha").unlink()
     again = []
     assert fetch(store_folder, release, platform=LINUX, report=again.append) == pack
@@ -121,26 +139,71 @@ def test_a_downloaded_pack_is_unpacked_as_it_is_laid_out_and_only_once(tmp_path)
     assert not (pack / "Alpha" / "alpha").exists()             # Nothing was fetched again.
 
 
-def test_a_pack_is_fetched_from_a_copy_of_its_archive_which_is_kept(tmp_path):
-    archive, release = _archive(tmp_path)
-    release = _release(archive, url="https://example.invalid/never-asked.tar.xz")
-    pack = fetch(tmp_path / "store", release, archive, LINUX, _quiet)
+def test_what_a_killed_fetch_left_is_cleared_by_the_next(tmp_path):
+    archive, release = _pack(tmp_path)
+    work = tmp_path / "store" / "botpack"
+    (work / "r-test.unpacking" / "Half").mkdir(parents=True)
+    (work / "r-test.unpacking" / "Half" / "bot.toml").write_text(ALPHA)
+    (work / "r-test.download").write_text("half an archive")
+    pack = fetch(tmp_path / "store", release, platform=LINUX, report=_quiet)
+    assert [entry.name for entry in work.iterdir()] == ["r-test"]
+    assert not (pack / "Half").exists() and (pack / "Alpha" / "bot.toml").exists()
+
+
+def test_a_release_is_its_archives_unpacked_into_one_folder(tmp_path):
+    pack_file = _archive(tmp_path)
+    libraries_file = _archive(tmp_path, LIBRARIES, name="libraries.tar.xz")
+    release = _release(_pin(pack_file), _pin(libraries_file))
+    lines = []
+    pack = fetch(tmp_path / "store", release, platform=LINUX, report=lines.append)
+    assert {path.relative_to(pack).as_posix(): path.read_text()
+            for path in pack.rglob("*") if path.is_file()} == {**PACK, **LIBRARIES}
+    assert [line.split(",")[0] for line in lines if line.startswith("downloading")] == [
+        "downloading botpack_x86_64-linux.tar", "downloading libraries.tar"]
+    assert [entry.name for entry in pack.parent.iterdir()] == ["r-test"]
+
+
+def test_an_archive_is_taken_from_a_copy_of_it_which_is_kept_and_the_others_downloaded(
+        tmp_path):
+    pack_file = _archive(tmp_path)
+    libraries_file = _archive(tmp_path, LIBRARIES, name="libraries.tar.xz")
+    never = "https://example.invalid/never-asked.tar.xz"
+    release = _release(_pin(pack_file, url=never), _pin(libraries_file, url=never))
+    pack = fetch(tmp_path / "store", release, [libraries_file, pack_file], LINUX, _quiet)
     assert (pack / "Shared" / "hive" / "bin" / "hive.exe").read_text() == "MZ"
-    assert archive.exists() and _left(tmp_path / "store")[0] == "botpack/r-test"
+    assert (pack / "torch-archive" / "torch" / "lib" / "libtorch_cpu.so").read_text() == "ELF"
+    assert pack_file.exists() and libraries_file.exists()
+    assert [entry.name for entry in pack.parent.iterdir()] == ["r-test"]
+    lines = []
+    release = _release(_pin(pack_file, url=never), _pin(libraries_file))
+    fetch(tmp_path / "other", release, [pack_file], LINUX, lines.append)
+    assert [line.split(",")[0] for line in lines if line.startswith("downloading")] == [
+        "downloading libraries.tar"]
     with pytest.raises(StoreError, match="not built for windows-x86_64"):
-        fetch(tmp_path / "other", release, archive, WINDOWS, _quiet)
+        fetch(tmp_path / "another", release, [pack_file], WINDOWS, _quiet)
+
+
+def test_a_file_that_is_none_of_the_releases_archives_is_refused(tmp_path):
+    pack_file, release = _pack(tmp_path)
+    other = _archive(tmp_path, LIBRARIES, name="other.tar.xz")
+    with pytest.raises(StoreError, match="other.tar.xz is none of the pinned archives of r-test"):
+        fetch(tmp_path / "store", release, [pack_file, other], LINUX, _quiet)
+    with pytest.raises(StoreError, match="cannot be read"):
+        fetch(tmp_path / "store", release, [tmp_path / "missing"], LINUX, _quiet)
+    assert not (tmp_path / "store").exists()
 
 
 @pytest.mark.parametrize("pinned", [{"sha256": "0" * 64}, {"size": 3}])
-def test_an_archive_that_is_not_the_pinned_one_is_refused_and_nothing_is_left(tmp_path, pinned):
-    archive, _ = _archive(tmp_path)
-    release = _release(archive, **pinned)
+def test_a_download_that_is_not_the_pinned_archive_is_refused_and_nothing_is_left(tmp_path,
+                                                                                 pinned):
+    pack_file = _archive(tmp_path)
+    libraries_file = _archive(tmp_path, LIBRARIES, name="libraries.tar.xz")
     store_folder = tmp_path / "store"
-    for archive_file in (None, archive):
-        with pytest.raises(StoreError, match="is not the pack's pinned archive"):
-            fetch(store_folder, release, archive_file, LINUX, _quiet)
+    for release in (_release(_pin(pack_file, **pinned)),
+                    _release(_pin(pack_file), _pin(libraries_file, **pinned))):
+        with pytest.raises(StoreError, match="is not the pinned archive of"):
+            fetch(store_folder, release, platform=LINUX, report=_quiet)
         assert _left(store_folder) == []
-    assert archive.exists()
 
 
 def _link(name, target):
@@ -170,11 +233,11 @@ def _file(name):
 ], ids=["above", "above through a folder", "through a link", "an absolute link", "a device"])
 def test_an_archive_member_that_would_land_outside_the_pack_is_refused(tmp_path, members):
     (tmp_path / "given").mkdir()
-    archive, release = _archive(tmp_path / "given", members=members)
+    archive, release = _pack(tmp_path / "given", members=members)
     store_folder = tmp_path / "store"
-    for archive_file in (None, archive):
+    for archive_files in ([], [archive]):
         with pytest.raises(StoreError, match="cannot be unpacked"):
-            fetch(store_folder, release, archive_file, LINUX, _quiet)
+            fetch(store_folder, release, archive_files, LINUX, _quiet)
         assert _left(store_folder) == []
     assert sorted(entry.name for entry in tmp_path.iterdir()) == ["given", "store"]
 
@@ -184,19 +247,16 @@ def test_what_is_no_archive_or_cannot_be_downloaded_is_refused_and_nothing_is_le
     text.write_text("not an archive")
     store_folder = tmp_path / "store"
     with pytest.raises(StoreError, match="cannot be unpacked"):
-        fetch(store_folder, _release(text), platform=LINUX, report=_quiet)
-    missing = PackRelease("r-test", {LINUX: PackArchive((tmp_path / "missing").as_uri(), 1,
-                                                        "0" * 64)})
+        fetch(store_folder, _release(_pin(text)), platform=LINUX, report=_quiet)
+    missing = _release(PackArchive("the pack", (tmp_path / "missing").as_uri(), 1, "0" * 64))
     with pytest.raises(StoreError, match="cannot be downloaded"):
         fetch(store_folder, missing, platform=LINUX, report=_quiet)
-    with pytest.raises(StoreError, match="cannot be read"):
-        fetch(store_folder, missing, tmp_path / "missing", LINUX, _quiet)
     assert _left(store_folder) == []
 
 
 def test_the_packs_bots_are_listed_with_their_licence_and_the_platforms_command(tmp_path):
-    archive, release = _archive(tmp_path)
-    pack = fetch(tmp_path / "store", release, archive, LINUX, _quiet)
+    archive, release = _pack(tmp_path)
+    pack = fetch(tmp_path / "store", release, [archive], LINUX, _quiet)
     alpha, hive = packed_bots(pack, LINUX)
     assert (alpha.agent_id, alpha.name, alpha.hivemind) == ("ann/alpha", "Alpha", False)
     assert (alpha.root_dir, alpha.config) == (pack / "Alpha", pack / "Alpha" / "bot.toml")
@@ -212,7 +272,7 @@ def test_the_packs_bots_are_listed_with_their_licence_and_the_platforms_command(
 
 
 def test_soccar_bots_fetches_then_lists(tmp_path, monkeypatch, capsys):
-    archive, release = _archive(tmp_path)
+    archive, release = _pack(tmp_path)
     monkeypatch.setattr(store, "pinned_release", lambda: release)
     monkeypatch.setattr(store, "platform_name", lambda: LINUX)
     with pytest.raises(SystemExit) as stopped:
