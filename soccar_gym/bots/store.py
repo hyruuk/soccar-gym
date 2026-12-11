@@ -31,6 +31,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .rlbot_launch import HostedBot, with_arguments
+
 #: The environment variable that names the store, in place of the platform's own place.
 STORE_VARIABLE = "SOCCAR_GYM_BOTS"
 PINNED_RELEASE_FILE = Path(__file__).resolve().parent / "botpack.toml"
@@ -234,6 +236,8 @@ class PackedBot:
     :ivar root_dir: the folder its program runs in.
     :ivar run_command: the command that starts its program on the platform asked for, or None
         when it has none for that platform.
+    :ivar environment: the environment variables its ``bot.toml`` gives its program on that
+        platform, each value as it is written.
     :ivar licence: its licence file, the nearest one in its folder or above it in the pack, as
         a path from the pack's folder; ``"pack default"`` when that is the pack's own, or none.
     :ivar config: its ``bot.toml``.
@@ -244,6 +248,7 @@ class PackedBot:
     hivemind: bool
     root_dir: Path
     run_command: str | None
+    environment: Mapping[str, str]
     licence: str
     config: Path
 
@@ -253,7 +258,10 @@ def packed_bots(pack: Path, platform: str | None = None) -> list[PackedBot]:
 
     A bot is a file named ``bot.toml``, or ``<something>.bot.toml``, whose ``settings`` give an
     agent id. Its run command is the platform's: ``run_command_linux`` on Linux and
-    ``run_command`` on Windows.
+    ``run_command`` on Windows. Its environment is the strings of its ``environment`` table,
+    then those of that table's own table for the platform, ``linux`` or ``windows``. RLBot
+    fills ``$NAME`` in the latter's values from its own environment; here a value stays as
+    written, since a bot's program is not given this process's environment.
 
     :param platform: the platform whose run commands to give; this computer's when None.
     :raises StoreError: ``pack`` is not a folder.
@@ -279,8 +287,73 @@ def packed_bots(pack: Path, platform: str | None = None) -> list[PackedBot]:
                 bool(settings.get("hivemind", False)),
                 config.parent / str(settings.get("root_dir", "")),
                 str(settings.get(command_key) or "") or None,
+                _environment(settings.get("environment"), system),
                 _licence(config.parent, pack), config))
     return sorted(bots, key=lambda bot: (bot.agent_id.lower(), bot.name.lower(), bot.config))
+
+
+def _environment(table: object, system: str) -> dict[str, str]:
+    if not isinstance(table, dict):
+        return {}
+    environment = {name: value for name, value in table.items() if isinstance(value, str)}
+    platform_table = table.get(system)
+    if isinstance(platform_table, dict):
+        environment.update({name: value for name, value in platform_table.items()
+                            if isinstance(value, str)})
+    return environment
+
+
+#: Kilobyte, the pack's bot whose strength is set when it is started.
+KILOBYTE = "SubparNova/KilobyteReduced"
+#: Kilobyte's weakest and strongest skill. Each skill up to 21 is a rank of the game, Bronze I
+#: to Grand Champion III, and 22 is the bot at full strength.
+KILOBYTE_SKILLS = (1, 22)
+_KILOBYTE_RANKS = ("Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champ", "Grand Champion")
+
+
+def kilobyte_launch(skill: int) -> tuple[tuple[str, ...], str]:
+    """How Kilobyte is started at ``skill``: its arguments, and its car's name.
+
+    Started without ``--no-ui`` it opens a window from which its skill can be changed during
+    a match. It reads a skill from its car's name too, so the name says the same.
+
+    :raises StoreError: ``skill`` is not one of :data:`KILOBYTE_SKILLS`.
+    """
+    lowest, highest = KILOBYTE_SKILLS
+    if not lowest <= skill <= highest:
+        raise StoreError(f"Kilobyte's skill is {lowest} to {highest}, not {skill}")
+    name = "Kilobyte"
+    if skill < highest:
+        rank, division = divmod(skill - 1, 3)
+        name = f"Kilobyte[{_KILOBYTE_RANKS[rank]} {'I' * (division + 1)}]"
+    return ("--skill", str(skill), "--no-ui"), name
+
+
+def hosted(bot: PackedBot, arguments: Sequence[str] = (), name: str | None = None) -> HostedBot:
+    """``bot``'s program on this computer, as a host starts it.
+
+    The pack's C++ bots load PyTorch's libraries. As RLBot does, the folder they are fetched
+    in, ``torch-archive/torch/lib`` in one of the five folders above the bot's ``bot.toml``,
+    is added to where the system looks for libraries, unless the bot's own environment says
+    where that is.
+
+    :param arguments: what its run command is given after what the ``bot.toml`` gives it.
+    :param name: its car's name; the ``bot.toml``'s when None.
+    :raises StoreError: the bot has no run command for this platform.
+    """
+    if bot.run_command is None:
+        raise StoreError(f"{bot.agent_id} has no run command for this platform: its bot.toml "
+                         f"is {bot.config}")
+    environment = dict(bot.environment)
+    variable = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
+    libraries = next((folder / "torch-archive" / "torch" / "lib"
+                      for folder in list(bot.config.parents)[:5]
+                      if (folder / "torch-archive" / "torch" / "lib").is_dir()), None)
+    if libraries is not None and variable not in environment:
+        ahead = [os.environ["PATH"]] if os.name == "nt" and "PATH" in os.environ else []
+        environment[variable] = os.pathsep.join([*ahead, str(libraries)])
+    return HostedBot(bot.agent_id, name or bot.name, bot.hivemind, str(bot.root_dir),
+                     with_arguments(bot.run_command, arguments), environment)
 
 
 def _licence(folder: Path, pack: Path) -> str:

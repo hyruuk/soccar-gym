@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 import RocketSim
 
@@ -38,6 +37,7 @@ from ..arena_geometry import SoccarArenaDimensions
 from ..engine import ROCKETSIM_CAR_CONFIGS
 from ..match import Car, CarBody, Phase, Team
 from . import BotView
+from .rlbot_launch import HostedBot
 
 #: The ball's path a program is sent: 6 s of it, a slice every tick.
 PREDICTION_SLICES = 720
@@ -55,24 +55,6 @@ GAME_MAP = "Stadium_P"
 _PHASES = {Phase.COUNTDOWN: flat.MatchPhase.Countdown, Phase.KICKOFF: flat.MatchPhase.Kickoff,
            Phase.PLAY: flat.MatchPhase.Active, Phase.GOAL: flat.MatchPhase.GoalScored,
            Phase.ENDED: flat.MatchPhase.Ended}
-
-
-@dataclass(frozen=True)
-class HostedBot:
-    """A bot's program, as RLBot's match configuration describes the bot of a car.
-
-    :ivar agent_id: what the program announces itself by when it connects; RLBot pairs a
-        program with its cars by it.
-    :ivar name: the car's name in the match.
-    :ivar hivemind: whether one program drives every car of a team that has this agent id.
-    :ivar root_dir, run_command: where the program runs and the command that starts it.
-    """
-
-    agent_id: str
-    name: str
-    hivemind: bool = False
-    root_dir: str = ""
-    run_command: str = ""
 
 
 def _team(car: Car) -> int:

@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
-from .bots import DEFAULT_BOT, BotView, make_driver
+from .bots import DEFAULT_BOT, BotView, Driver, make_driver
 from .controls import NO_CONTROLS, Controls
 from .engine import KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT, SoccarArena, load_rocketsim
 from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, CarBody, Match, Phase, Team,
@@ -100,6 +100,16 @@ class MatchSimulation:
         self._client_cars -= {car}
         self.bots[car] = DEFAULT_BOT
         self._drivers[car] = make_driver(DEFAULT_BOT, car, self.cars)
+
+    def set_driver(self, car: Car, name: str, driver: Driver) -> None:
+        """Let ``driver``, the bot named ``name``, drive ``car`` from the next step on.
+
+        :raises ValueError: a client drives ``car``, or it is not one of the match's.
+        """
+        if car not in self._drivers:
+            raise ValueError(f"{car.name}: no bot drives it")
+        self.bots[car] = name
+        self._drivers[car] = driver
 
     def step(self, client_controls: Mapping[Car, Controls]) -> None:
         """Play one step: its ticks, each car obeying its controls whenever the match lets it.

@@ -8,7 +8,8 @@ state every tick, and the program answers with its cars' controls.
 :class:`RLBotHost` is that server for one soccar match. It speaks RLBot's version 5 protocol
 (each message a 2-byte length and one flatbuffer, RLBot's sockets specification) to programs
 that run unmodified, and it does not start them: whoever does gives them the host's port in
-``RLBOT_SERVER_PORT`` and their agent id in ``RLBOT_AGENT_ID``, as RLBot does.
+``RLBOT_SERVER_PORT`` and their agent id in ``RLBOT_AGENT_ID``, as RLBot does
+(:class:`~soccar_gym.bots.rlbot_launch.BotPrograms`).
 
 A step's packet goes to every program at once, and the step waits for every hosted car's
 answer. So a program never has two packets to answer, and an answer is to the packet just
@@ -20,21 +21,17 @@ from __future__ import annotations
 import selectors
 import socket
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ..controls import Controls
 from ..match import Car, CarBody
 from . import BotView
 from .rlbot import controls_from
-from .rlbot_packets import HostedBot, MatchMessages, flat
+from .rlbot_launch import BotFailure, HostedBot
+from .rlbot_packets import MatchMessages, flat
 
 #: The longest message the protocol's 2-byte length can frame.
 MAXIMUM_MESSAGE_BYTES = 2**16 - 1
-
-
-class BotFailure(RuntimeError):
-    """A hosted program did not do its part: it did not come, left, sent what is not RLBot's
-    protocol, or did not answer in time."""
 
 
 def _framed(message) -> bytes:
@@ -145,6 +142,8 @@ class RLBotHost:
     :ivar answers: each hosted car's answers to those packets.
     :ivar strays: the controls that were no packet's answer: sent with no packet to answer, or
         a second time for one packet.
+    :ivar latencies: for each hosted car, how long each of its answers took to come from the
+        moment its packet was sent (s).
     """
 
     def __init__(self, cars: Sequence[Car], car_bodies: Mapping[Car, CarBody],
@@ -165,6 +164,7 @@ class RLBotHost:
         self.packets = 0
         self.answers = dict.fromkeys(self.cars, 0)
         self.strays = 0
+        self.latencies: dict[Car, list[float]] = {car: [] for car in self.cars}
         self._tick: int | None = None
         self._controls: dict[Car, Controls] = {}
         self._is_connected = False
@@ -176,6 +176,11 @@ class RLBotHost:
     def __exit__(self, *exception) -> None:
         self.close()
 
+    @property
+    def programs(self) -> list[tuple[HostedBot, tuple[Car, ...]]]:
+        """The programs the match expects: the bot of each, and the cars it drives."""
+        return [(program.bot, program.cars) for program in self._programs]
+
     def driver(self, car: Car) -> _CarDriver:
         """``car``'s driver, for a match's simulation.
 
@@ -185,10 +190,12 @@ class RLBotHost:
             raise ValueError(f"{car.name}: no hosted program drives it")
         return _CarDriver(self, car)
 
-    def connect(self) -> None:
+    def connect(self, while_waiting: Callable[[], None] | None = None) -> None:
         """Wait for every program: each connects, is told the match, the field and its cars,
         and says it is ready. No other program can connect after that.
 
+        :param while_waiting: called every quarter of a second that nothing comes; what it
+            raises ends the wait, as when a program that is waited for has ended.
         :raises BotFailure: a program has not come, or is not ready, in ``connect_seconds``.
             The host still listens: connecting can be tried again.
         """
@@ -196,8 +203,11 @@ class RLBotHost:
             raise ValueError("the programs are connected already")
         deadline = time.monotonic() + self._connect_seconds
         while not all(program.is_ready for program in self._programs):
-            events = self._selector.select(max(0.0, deadline - time.monotonic()))
-            if not events:
+            left = deadline - time.monotonic()
+            events = self._selector.select(max(0.0, min(0.25, left)))
+            if not events and while_waiting is not None:
+                while_waiting()
+            if not events and left <= 0.25:
                 late = [f"{program.description}: "
                         + ("connected, not ready" if program.connection else "never connected")
                         for program in self._programs if not program.is_ready]
@@ -235,17 +245,39 @@ class RLBotHost:
             self._tick = view.tick
         return self._controls
 
-    def close(self) -> None:
-        """Tell every program the match is over, and close every connection."""
+    def close(self, seconds: float = 1.0) -> None:
+        """Tell every program the match is over, and close every connection.
+
+        A program is left ``seconds`` to close its end first: a connection closed on what a
+        program is still sending is reset, and the program may then never read that the match
+        is over.
+        """
         if self._is_closed:
             return
         self._is_closed = True
+        leaving = []
         for program in self._programs:
             if program.connection is not None:
                 try:
                     program.connection.socket.sendall(_framed(flat.DisconnectSignal()))
+                    program.connection.socket.shutdown(socket.SHUT_WR)
+                    leaving.append(program.connection.socket)
                 except OSError:
                     pass                                # It left first.
+        deadline = time.monotonic() + seconds
+        while leaving:
+            events = self._selector.select(max(0.0, deadline - time.monotonic()))
+            if not events:
+                break
+            for key, _ in events:
+                try:
+                    gone = not key.fileobj.recv(1 << 16)
+                except OSError:
+                    gone = True
+                if gone and key.fileobj in leaving:
+                    leaving.remove(key.fileobj)
+                    self._selector.unregister(key.fileobj)
+                    key.fileobj.close()
         for key in list(self._selector.get_map().values()):
             key.fileobj.close()
         self._selector.close()
@@ -320,6 +352,7 @@ class RLBotHost:
         if any(program.wants_ball_predictions for program in self._programs):
             prediction = self._messages.ball_prediction(view)
             path = b"" if prediction is None else _framed(prediction)
+        sent = time.perf_counter()
         for program in self._programs:
             # The path goes first, as from RLBot's server, so that a program reads the packet
             # with its path in hand.
@@ -340,5 +373,6 @@ class RLBotHost:
                         self.strays += 1
                     else:
                         self.answers[car] += 1
+                        self.latencies[car].append(time.perf_counter() - sent)
                     answers[car] = controls
         return answers

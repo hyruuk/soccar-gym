@@ -8,6 +8,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +28,11 @@ flat = pytest.importorskip("rlbot_flatbuffers")
 pytest.importorskip("rlbot")
 
 import rlbot_fixture_bot as fixture_bot  # noqa: E402
-from soccar_gym.bots.rlbot_host import BotFailure, RLBotHost  # noqa: E402
-from soccar_gym.bots.rlbot_packets import HostedBot, MatchMessages  # noqa: E402
+from soccar_gym.bots import cli, store  # noqa: E402
+from soccar_gym.bots.check import STEP_SECONDS, check  # noqa: E402
+from soccar_gym.bots.rlbot_host import RLBotHost  # noqa: E402
+from soccar_gym.bots.rlbot_launch import BotFailure, HostedBot  # noqa: E402
+from soccar_gym.bots.rlbot_packets import MatchMessages  # noqa: E402
 
 BLUE, ORANGE = Car(Team.BLUE, 1), Car(Team.ORANGE, 1)
 BLUE2, ORANGE2 = Car(Team.BLUE, 2), Car(Team.ORANGE, 2)
@@ -330,7 +334,7 @@ def test_a_bot_on_rlbots_python_interface_is_told_the_match_and_drives_its_car(s
         assert told["players"] == [["blue1", "soccar-gym/blue1", 0, 1],
                                    ["Fixture", "test/fixture", 1, told["player_id"]]]
         assert told["state_setting"] is False and told["rendering"].endswith("AlwaysOff")
-        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
         for step in range(600):
             simulation.step({BLUE: NO_CONTROLS})
             obeyed = NO_CONTROLS if step < COUNTDOWN_STEPS else _obeyed(step * TICKS_PER_STEP)
@@ -348,7 +352,7 @@ def test_the_balls_path_goes_only_to_a_program_that_asked_for_it(start_bot):
     with _host(simulation) as host:
         process, report = start_bot(host, FIXTURE_PREDICTIONS="0")
         host.connect()
-        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
         for _ in range(30):
             simulation.step({BLUE: NO_CONTROLS})
     assert process.wait(10) == 0
@@ -363,7 +367,7 @@ def test_a_match_a_program_asks_the_server_to_start_changes_nothing(start_bot):
         process, report = start_bot(host, FIXTURE_MODE="configures:400",
                                     FIXTURE_PREDICTIONS="0")
         host.connect()
-        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
         for step in range(steps):
             simulation.step({BLUE: NO_CONTROLS})
             if step >= COUNTDOWN_STEPS:
@@ -383,7 +387,7 @@ def test_a_second_answer_to_a_packet_is_no_packets_answer(start_bot):
     with _host(simulation) as host:
         start_bot(host, FIXTURE_MODE="twice:400", FIXTURE_PREDICTIONS="0")
         host.connect()
-        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
         for step in range(steps):
             simulation.step({BLUE: NO_CONTROLS})
             if step * TICKS_PER_STEP == 400 and not host.strays:
@@ -446,7 +450,7 @@ def test_a_connection_that_is_no_expected_program_is_closed(start_bot):
                 assert connection.recv(1) == b""
         with pytest.raises(OSError):                    # No program can connect any more.
             socket.create_connection(("127.0.0.1", host.port), timeout=5)
-        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
         simulation.step({BLUE: NO_CONTROLS})
         assert host.answers == {ORANGE: 1}
 
@@ -470,7 +474,7 @@ def test_a_program_that_has_not_come_is_a_failure_that_names_it_and_can_still_co
         assert any(connects() for _ in range(100))      # 20 s at the most.
         with pytest.raises(ValueError, match="connected already"):
             host.connect()
-        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
         simulation.step({BLUE: NO_CONTROLS})
         assert host.answers == {ORANGE: 1}
     with pytest.raises(ValueError, match="at least one hosted car"):
@@ -488,8 +492,95 @@ def test_a_program_that_leaves_or_stops_answering_is_a_failure(start_bot):
         with _host(simulation, **waits) as host:
             start_bot(host, FIXTURE_MODE=mode, FIXTURE_PREDICTIONS="0")
             host.connect()
-            simulation._drivers[ORANGE] = host.driver(ORANGE)
+            simulation.set_driver(ORANGE, FIXTURE.agent_id, host.driver(ORANGE))
             for _ in range(20):
                 simulation.step({BLUE: NO_CONTROLS})
             with pytest.raises(BotFailure, match=failure):
                 simulation.step({BLUE: NO_CONTROLS})
+
+
+# --- A bot started from its run command and tried out ---
+
+def _started_fixture(folder, **environment):
+    """The fixture bot as a bot that is started from its run command, in ``folder``."""
+    folder.mkdir()
+    (folder / "weights.bin").write_bytes(b"weights")
+    return HostedBot(FIXTURE.agent_id, FIXTURE.name, root_dir=str(folder),
+                     run_command=f'"{sys.executable}" -B "{FIXTURE_FILE}"',
+                     environment=environment)
+
+
+def test_a_check_starts_a_bot_plays_and_reports_its_answers_and_what_it_left(tmp_path):
+    bot = _started_fixture(tmp_path / "bot", FIXTURE_REPORT=str(tmp_path / "report.json"))
+    report = check({ORANGE: bot}, seconds=4.0)
+    assert (report.steps, report.match_seconds, report.strays) == (240, 4.0, 0)
+    assert report.score == {Team.BLUE: 0, Team.ORANGE: 0} and report.left_running == ()
+    car, = report.cars
+    assert (car.car, car.bot, car.answers, len(car.latencies)) == (ORANGE, bot, 240, 240)
+    assert list(car.latencies) == sorted(car.latencies) and 0 < car.latencies[0]
+    assert car.latency(0.5) <= car.latency(0.99) <= car.latency(1.0) == car.latencies[-1]
+    assert car.late_answers == sum(latency > STEP_SECONDS for latency in car.latencies)
+    assert car.files_changed == () and (car.first_touch_seconds, car.touches) == (None, 0)
+    assert report.failures == ["test/fixture (orange1) never touched the ball"]
+    assert report.lines()[0].startswith("240 steps, 4.0 s of match, in ")
+    # The bot was told the match was over, and ended by itself.
+    seen = json.loads((tmp_path / "report.json").read_text())
+    assert seen["packets"] == 240 and seen["players"][1][0] == "Fixture"
+
+
+def test_a_check_says_which_files_of_its_folder_a_bot_changed(tmp_path):
+    folder = tmp_path / "bot"
+    bot = _started_fixture(folder, FIXTURE_REPORT=str(folder / "saved" / "report.json"))
+    (folder / "saved").mkdir()
+    car, = check({ORANGE: bot}, seconds=0.5).cars
+    assert car.files_changed == ("saved/report.json",)
+    assert (folder / "weights.bin").read_bytes() == b"weights"
+
+
+def test_a_check_of_two_bots_has_each_drive_its_car(tmp_path):
+    blue = _started_fixture(tmp_path / "blue", FIXTURE_REPORT=str(tmp_path / "blue.json"))
+    orange = HostedBot("test/other", "Other", root_dir=str(tmp_path / "blue"),
+                       run_command=blue.run_command,
+                       environment={"FIXTURE_REPORT": str(tmp_path / "orange.json")})
+    report = check({BLUE: blue, ORANGE: orange}, seconds=1.0)
+    assert [(car.car, car.bot.agent_id, car.answers) for car in report.cars] == [
+        (BLUE, "test/fixture", 60), (ORANGE, "test/other", 60)]
+    assert report.left_running == ()
+    assert [json.loads((tmp_path / name).read_text())["index"]
+            for name in ("blue.json", "orange.json")] == [0, 1]
+
+
+def test_a_check_of_a_bot_whose_program_ends_fails_at_once_with_what_it_wrote(tmp_path):
+    never_comes = HostedBot(
+        "test/broken", "Broken", root_dir=str(tmp_path),
+        run_command=f'"{sys.executable}" -c "print(\'no libtorch_cpu.so\'); raise '
+                    f'SystemExit(3)"')
+    started = time.monotonic()
+    with pytest.raises(BotFailure, match=r"(?s)the program of test/broken ended with exit "
+                                         r"code 3.*test/broken ends:\nno libtorch_cpu.so"):
+        check({ORANGE: never_comes}, connect_seconds=60.0)
+    assert time.monotonic() - started < 30
+    leaves = _started_fixture(tmp_path / "bot", FIXTURE_MODE="leaves:40")
+    with pytest.raises(BotFailure, match=r"(?s)closed its connection.*program of "
+                                         r"test/fixture"):
+        check({ORANGE: leaves})
+
+
+def test_soccar_bots_check_plays_a_bot_of_the_fetched_pack(tmp_path, capsys):
+    folder = store.pack_path(store.store_path(), store.pinned_release()) / "Fixture"
+    folder.mkdir(parents=True)
+    command = f'"{sys.executable}" -B "{FIXTURE_FILE}"'
+    (folder / "bot.toml").write_text(
+        f"[settings]\nagent_id = 'test/fixture'\nname = 'Fixture'\n"
+        f"run_command = '{command}'\nrun_command_linux = '{command}'\n"
+        f"[settings.environment]\nFIXTURE_REPORT = '{tmp_path / 'report.json'}'\n")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["check", "test/fixture", "--seconds", "1", "--seed", "4"])
+    assert stopped.value.code == ("soccar-bots: the check failed:\n"
+                                  "test/fixture (orange1) never touched the ball")
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0].startswith("60 steps, 1.0 s of match, in ")
+    assert shown[2:4] == ["orange1: Fixture (test/fixture)",
+                          "  60 answers to 60 packets; never touched the ball"]
+    assert shown[-1] == "  its folder: 0 files changed"
+    assert json.loads((tmp_path / "report.json").read_text())["packets"] == 60
