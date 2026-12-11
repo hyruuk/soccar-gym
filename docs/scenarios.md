@@ -1,0 +1,174 @@
+# Scenarios
+
+A **scenario** is one situation with a goal: where the ball and the cars start, what passes an
+attempt, what fails it, and how long it may last. A **pack** is an ordered list of scenarios,
+one TOML file. An **attempt** is one play of a scenario, and one episode of the env.
+
+They are for training people and agents alike: the same file is played in the play window,
+through the env, and by a program that decides what comes next.
+
+## Play
+
+```bash
+soccar-play --list-scenarios              # the packs and their scenarios
+soccar-play --scenario basics             # the whole pack, once through
+soccar-play --scenario basics/take-off    # one scenario
+soccar-play --scenario basics --passes 3 --shuffle --loop
+soccar-play --scenario my-pack.toml       # a pack of your own, by its file
+```
+
+Or Training in the start menu. An attempt starts on the first input after everything was let
+go of. A moment after it ends the next one starts: the next scenario after a pass, the same
+one again after a fail. R starts the attempt over, N and P step to the next and the previous
+scenario, Enter goes on at once (a controller: the D-pad's up, right and left, and A).
+
+| flag | |
+|---|---|
+| `--passes N` | passes of a scenario before the next one (1) |
+| `--attempts N` | attempts a scenario gets at most (as many as it takes) |
+| `--on-fail retry\|next` | after a fail: the same again, or the next one |
+| `--rounds N`, `--loop` | times through the scenarios (1), or without end |
+| `--shuffle`, `--seed N` | each round in its own order, which the seed fixes |
+| `--resume` | go on with the pack's run that was left unfinished |
+| `--attempt-start input\|countdown\|now` | how an attempt starts |
+| `--results FILE` | write the run's attempts as JSON after each one |
+
+What was passed, the best times and the unfinished run of each pack are kept in
+`progress.json` beside the settings file. With `--experiment` nothing is kept, the keys that
+start over or skip do nothing, and the window closes when the program is through.
+
+## From Python
+
+```python
+from soccar_gym.env import SoccarEnv
+
+env = SoccarEnv(scenario="basics", attempt_start="now", input_mode="analog")
+observation, info = env.reset(seed=0)          # seed 0: the pack's first scenario
+terminated = False
+while not terminated:
+    observation, reward, terminated, truncated, info = env.step(env.action_space.sample())
+print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
+```
+
+- An episode is one attempt. It terminates when the attempt is passed or failed; the reward
+  is 1 on the step that passes it and 0 otherwise. `info["scenario_events"]` lists the marks
+  of the step (below), for shaping.
+- `scenario="basics"` plays the pack: `reset(seed=s)` plays scenario `s % n`
+  (`scenario_order="sequence"`) or, with `"shuffle"`, each scenario once in every n seeds in
+  a row; a reset without a seed plays the one after the last. `scenario="basics/jump"` plays
+  one. `reset(options={"scenario": name_or_place})` plays the one it names, whatever the
+  seed. The same arguments, seed, options and actions give the same attempt, in another
+  process too.
+- `attempt_start`: `"input"` (the default: everything holds still until the first action that
+  is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`.
+- The observation is a match's, plus 5 values: the next gate's position and radius, and the
+  gates left (zeros without gates). Its clock is the attempt's. The layout stays that of
+  `team_size`; a car the scenario leaves out is held out of play, as a demolished one.
+- `info` and `sample()` gain `scenario` (`PACK/NAME`), `scenario_outcome` (`passed`, `failed`
+  or `""`), `scenario_reason` (the mark that ended it), `scenario_seconds`, `scenario_gates`
+  and `scenario_events`. `provenance()` holds the pack's name and its file's SHA-256.
+- Scenarios play on this computer only: not in a LAN match.
+
+### Programs
+
+A program says which scenarios to play, in what order, and what follows each attempt; a run
+is where a player or an agent is in one. It works with any env made with the same pack:
+
+```python
+from soccar_gym.scenarios.program import Program, Run
+
+run = Run(Program(passes=3, attempts=10, on_fail="retry", rounds=2, shuffle=True, seed=7),
+          env.pack)
+while not run.finished:
+    observation, info = env.reset(seed=run.seed, options={"scenario": run.current})
+    ...                                        # play the attempt
+    run.record(info["scenario_outcome"], info["scenario_seconds"], info["scenario_reason"])
+state = run.state()                            # plain data: json.dumps(state)
+run = Run.resume(state, env.pack)              # later, in another process
+```
+
+`Program(scenarios=("take-off", "fly-the-rings"))` plays those only, in that order.
+`run.step(1)` and `run.step(-1)` leave the current scenario for the next or the previous one;
+`run.summary()` gives each scenario's attempts, passes and best time.
+
+A curriculum outside soccar-gym (fmri-gym's, say) drives the same thing with the env's
+arguments and seeds alone: a level is `{"scenario": "basics/take-off"}` or a pack with pinned
+seeds, and its own rules decide what comes next.
+
+## Write a pack
+
+A pack is a TOML file. Put it in the `scenarios` folder beside the settings file
+(`~/.config/soccar-gym/scenarios/` on Linux) and it is listed with soccar-gym's own, or give
+its path. Lengths are in uu, speeds in uu/s, angles in degrees; yaw 90 faces orange's goal
+(+y), which blue attacks.
+
+```toml
+[pack]
+title = "My pack"
+description = "What it is for."
+
+[[scenario]]
+name = "high-ball"                 # lower case, digits and dashes
+title = "High ball"
+instructions = "Fly up and touch the ball"   # 60 characters at most
+passes = ["aerial_touch"]          # marks: the first to hold passes the attempt
+fails = ["ball_landed"]            # marks: the first to hold fails it
+time_limit = 8                     # seconds; false for none
+after_time = "fail"                # or "until_ball_lands", or "pass"
+boost = 100                        # what each car starts with
+unlimited_boost = true
+pads = false
+
+[scenario.ball]                    # left out: at rest on the centre spot; ball = false: none
+position = [0, 1800, 600]          # a ball set without velocity hangs there until touched
+velocity = [0, 0, 0]
+
+[scenario.cars.blue1]              # the player's car
+position = [0, 0, 17]
+yaw = 90
+speed = 500                        # along its nose; or velocity = [x, y, z]
+# pitch, roll, angular_velocity, boost, and for a car set in the air:
+# jumped_ago = 1.4                 # seconds since it jumped: it has no dodge left
+
+[scenario.cars.orange1]            # other cars are optional
+position = [0, 4000, 17]
+yaw = -90
+bot = "chaser"
+
+[[scenario.gates]]                 # rings to pass through, in order
+position = [0, 1000, 400]
+radius = 250
+normal = [0, 1, 0]                 # the way it faces
+one_way = false                    # true: only along the normal counts
+```
+
+### Marks
+
+| mark | |
+|---|---|
+| `goal` | the ball crossed orange's goal line |
+| `conceded` | the ball crossed blue's goal line |
+| `touch` | the player's car touched the ball |
+| `aerial_touch` | it touched the ball while off its wheels, the ball's centre above 250 uu |
+| `ball_landed` | the ball came down onto the floor |
+| `landed` | the car came down onto its wheels after 0.25 s or more in the air |
+| `gates` | the car passed the last gate, each in its turn (`gate:1`, `gate:2`... on the way) |
+| `time` | the time limit ran out |
+
+A tick with a pass and a fail passes. `time` fails the attempt; with
+`after_time = "until_ball_lands"` it holds only once the ball has touched the floor (a shot
+in flight may still score), and with `after_time = "pass"` it passes instead (a save: nothing
+conceded until the time is up). A goal that neither passes nor fails puts the ball back where
+it started. A scenario without `passes` or a time limit never ends: free play.
+
+A gate is a disc; the car passes it when the path of its centre between two ticks goes
+through the disc. Gates are drawn as rings, the next one brighter, and stop nothing.
+
+## The packs that come with it
+
+- `basics`: an open goal, a rolling ball, a slalom, a jump, a double jump, a take-off, three
+  rings in the air, a touch in the air, a shot from the air, a save.
+- `free-play`: the pitch, the ball, all the boost you want; nothing to pass or fail.
+
+A test plays every scenario with a scripted pilot (`tests/scripted.py`) and checks that it
+passes, and that doing nothing fails.

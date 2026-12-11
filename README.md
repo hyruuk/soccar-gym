@@ -31,7 +31,7 @@ Then close the terminal and open a new one, so that it finds `uv`.
 uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play
 ```
 
-The game opens fullscreen on its start menu: play against bots (1v1 to 3v3, any length), host or join a match on the local network, or change the settings. The first start downloads what the game needs and takes a minute or so; later ones take seconds. F11 switches between fullscreen and a window at any time. The menu works with the arrow keys, Enter and Esc, with the mouse, or with a controller (D-pad or stick, A, B).
+The game opens fullscreen on its start menu: play against bots (1v1 to 3v3, any length), train on scenarios, host or join a match on the local network, or change the settings. The first start downloads what the game needs and takes a minute or so; later ones take seconds. F11 switches between fullscreen and a window at any time. The menu works with the arrow keys, Enter and Esc, with the mouse, or with a controller (D-pad or stick, A, B).
 
 To skip the menu, add `--no-menu` at the end for a 5-minute 1v1 against a bot, or say what match you want: `--team-size 2` for 2v2 or `--team-size 3` for 3v3, with bots for your teammates and your opponents, `--seconds 120` for a shorter match.
 
@@ -81,6 +81,12 @@ uvx --refresh --from https://github.com/hyruuk/soccar-gym/archive/main.zip socca
 - **RocketSim cannot be installed** (an error naming `rocketsim`): the computer is not one RocketSim supports; see above.
 - **"no OpenGL 3.3 context opens to draw frames"**: update the graphics drivers. On Linux, install EGL too; on Debian or Ubuntu: `sudo apt install libegl1 libgl1-mesa-dri`.
 - **The controller does nothing**: check that other games see it, then start the game again with it plugged in.
+
+## Training: scenarios
+
+A scenario is one situation with a goal: the ball before an open goal, three rings to fly through, a ball hanging in the air to touch, a shot to keep out. Training in the start menu lists the packs of scenarios and what you have passed; `--scenario basics` at the end of the command goes straight in. An attempt starts on your first input; a moment after it ends, the next scenario starts after a pass and the same one again after a fail. R starts the attempt over, N and P step to the next and the previous scenario.
+
+The same scenarios are episodes of the env (`SoccarEnv(scenario="basics")`), for agents, and a program says what is played in what order: how many passes, how many attempts, round after round, shuffled, to be gone on with later. A pack is a TOML file, and one of your own is played like soccar-gym's. [docs/scenarios.md](docs/scenarios.md) has the flags, the env's side, programs and the file format.
 
 ## Play with others on a local network
 
@@ -162,7 +168,7 @@ Wired is best; Wi-Fi works, with occasional hiccups. A player's controls take a 
 
 ## Status
 
-Early. What works today: a whole 1v1, 2v2 or 3v3 match on the homemade arena with scripted bots that take turns at the ball, with Rocket League's match rules, seen from Rocket League's car cam and ball cam with its on-screen display, played with digital or analog controls and the player's own camera and controller settings; matches with other players on a local network; the play window; and the Gymnasium env behind them. The arena and the cars are homemade and low-poly. Next, in this order:
+Early. What works today: a whole 1v1, 2v2 or 3v3 match on the homemade arena with scripted bots that take turns at the ball, with Rocket League's match rules, seen from Rocket League's car cam and ball cam with its on-screen display, played with digital or analog controls and the player's own camera and controller settings; matches with other players on a local network; scenarios to train on, for people and agents; the play window; and the Gymnasium env behind them. The arena and the cars are homemade and low-poly. Next, in this order:
 
 1. The real arena, from collision meshes dumped from a Rocket League install.
 
@@ -263,6 +269,7 @@ RocketSim simulates Rocket League's physics but needs the arena's collision mesh
 - `soccar_gym.snapshot`: `Snapshot`, a match at the end of a step, everything a view, the observation and `sample()` read, and its bytes. It keeps RocketSim's float32 values as they are, so an unpacked snapshot gives the same observation, sample and frame as the one it was packed from.
 - `soccar_gym.view`: `SoccarView`, one player's view of a match: the camera behind their car, on car cam or ball cam, and the frame with the on-screen display, drawn from snapshots.
 - `soccar_gym.lan`: matches over a local network. `protocol` is what servers and clients say to each other; `room` is a server's room and the rules it follows (who may join, when a match starts, pauses and goes on, each player's controls queued in order); `server` is `soccar-server`; `connection` finds servers and joins one; `client` is a player's side, with the buffer that shows the server's frames in order; `match_log` is a match's log, and replaying it.
+- `soccar_gym.scenarios`: scenarios, for training ([docs/scenarios.md](docs/scenarios.md)). `model` is a scenario and the marks that pass or fail an attempt; `files` reads packs from TOML; `start` sets an arena as a scenario says; `watch` reads each tick's marks from the arena; `rules` are an attempt's rules, in place of a match's; `attempt` makes the simulation of one; `program` is what to play in what order and where a run is in it; `progress` is what the play window keeps of a player's attempts; `packs/` holds the packs that come with it.
 - `soccar_gym.boost_pads`: the field's boost pads, written out so that a computer without RocketSim draws them.
 - `soccar_gym.pacing`: keeping time for the play window's and the server's loops.
 - `soccar_gym.match`: the match rules, a state machine told what happened each tick and answering what the arena must do.
