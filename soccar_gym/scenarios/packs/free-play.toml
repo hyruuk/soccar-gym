@@ -1,0 +1,16 @@
+# Free play: no goal to reach and no clock. It never ends by itself.
+
+[pack]
+title = "Free play"
+description = "The ball, the pitch and all the boost you want; nothing to pass or fail."
+
+[[scenario]]
+name = "free-play"
+title = "Free play"
+instructions = "Nothing to pass or fail: play"
+time_limit = false
+pads = true
+
+[scenario.cars.blue1]
+position = [0, -2000, 17]
+yaw = 90

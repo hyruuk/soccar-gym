@@ -31,11 +31,13 @@ Repository = "https://github.com/hyruuk/soccar-gym"
 [tool.setuptools]
 packages = ["soccar_gym", "soccar_gym.lan", "soccar_gym.bots", "soccar_gym.bots.beast",
             "soccar_gym.bots.beast.behaviours", "soccar_gym.bots.beast.controllers",
-            "soccar_gym.bots.beast.maneuvers", "soccar_gym.bots.beast.utility"]
+            "soccar_gym.bots.beast.maneuvers", "soccar_gym.bots.beast.utility",
+            "soccar_gym.scenarios"]
 
 [tool.setuptools.package-data]
 soccar_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
                  "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md"]
+"soccar_gym.scenarios" = ["packs/*.toml"]
 
 [dependency-groups]
 dev = ["pytest", "ruff"]

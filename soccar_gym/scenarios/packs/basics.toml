@@ -1,0 +1,185 @@
+# The first pack: from driving the ball into an open goal to a shot from the air.
+# Lengths in uu, speeds in uu/s, angles in degrees; yaw 90 faces orange's goal (+y).
+
+[pack]
+title = "Basics"
+description = "Shooting, jumping, flying through rings, touching the ball in the air, a save."
+
+[[scenario]]
+name = "open-goal"
+title = "Open goal"
+instructions = "Drive the ball into the goal"
+passes = ["goal"]
+time_limit = 8
+
+[scenario.ball]
+position = [0, 3800, 93.15]
+
+[scenario.cars.blue1]
+position = [0, 2000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "rolling-ball"
+title = "Rolling ball"
+instructions = "The ball rolls across: meet it and score"
+passes = ["goal"]
+time_limit = 8
+
+[scenario.ball]
+position = [-1800, 3600, 93.15]
+velocity = [700, 0, 0]
+
+[scenario.cars.blue1]
+position = [0, 1200, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "slalom"
+title = "Slalom"
+instructions = "Drive through the rings, one after the other"
+passes = ["gates"]
+time_limit = 10
+ball = false
+
+[scenario.cars.blue1]
+position = [0, -1000, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [700, 600, 150]
+radius = 300
+
+[[scenario.gates]]
+position = [-700, 2000, 150]
+radius = 300
+
+[[scenario.gates]]
+position = [700, 3400, 150]
+radius = 300
+
+
+[[scenario]]
+name = "jump"
+title = "Jump"
+instructions = "Jump through the ring"
+passes = ["gates"]
+time_limit = 6
+ball = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, 1500, 230]
+radius = 120
+
+
+[[scenario]]
+name = "double-jump"
+title = "Double jump"
+instructions = "Jump, and jump again in the air, through the ring"
+passes = ["gates"]
+time_limit = 6
+ball = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, 1500, 400]
+radius = 130
+
+
+[[scenario]]
+name = "take-off"
+title = "Take off"
+instructions = "Jump, tilt the nose up and boost through the ring"
+passes = ["gates"]
+time_limit = 8
+ball = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, 2200, 800]
+radius = 260
+
+
+[[scenario]]
+name = "fly-the-rings"
+title = "Fly the rings"
+instructions = "Stay in the air through all three rings"
+passes = ["gates"]
+time_limit = 15
+ball = false
+
+[scenario.cars.blue1]
+position = [0, -2500, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, -500, 600]
+radius = 300
+
+[[scenario.gates]]
+position = [500, 1200, 900]
+radius = 300
+
+[[scenario.gates]]
+position = [-300, 2900, 700]
+radius = 300
+
+
+[[scenario]]
+name = "touch-in-the-air"
+title = "Touch in the air"
+instructions = "Fly up and touch the ball before your wheels come down"
+passes = ["aerial_touch"]
+time_limit = 8
+
+[scenario.ball]
+position = [0, 1800, 600]
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "aerial-shot"
+title = "Shot from the air"
+instructions = "Hit the ball out of the air into the goal"
+passes = ["goal"]
+time_limit = 10
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 3600, 500]
+
+[scenario.cars.blue1]
+position = [0, 1200, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "save"
+title = "Save"
+instructions = "Keep the ball out of your goal"
+fails = ["conceded"]
+time_limit = 5
+after_time = "pass"
+
+[scenario.ball]
+position = [700, -1200, 93.15]
+velocity = [-520, -1700, 350]
+
+[scenario.cars.blue1]
+position = [0, -4700, 17]
+yaw = 90

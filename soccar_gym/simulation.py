@@ -11,7 +11,9 @@ them in memory, which differs from one process to the next and shows when cars t
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import dataclasses
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
 import numpy as np
 
@@ -21,6 +23,7 @@ from .controls import NO_CONTROLS, Controls
 from .engine import KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT, SoccarArena, load_rocketsim
 from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, CarBody, Match, Phase, Team,
                     TickEvents)
+from .scenarios.model import ScenarioStatus
 from .snapshot import BallSnapshot, CarSnapshot, Snapshot
 
 
@@ -49,6 +52,12 @@ class MatchSimulation:
         (:func:`~soccar_gym.match.match_car_bodies`).
     :param bots: the bot of each car that the scripted chaser does not drive
         (:data:`~soccar_gym.bots.BOT_NAMES`); a client's car has none.
+    :param rules: the rules it follows in place of a match's, such as an attempt's
+        (:class:`~soccar_gym.scenarios.rules.ScenarioRules`); ``match_ticks`` then counts for
+        nothing.
+    :param start: what sets the arena up in place of the first kickoff.
+    :param watch: asked once per tick, after the arena stepped or did not, for the tick's
+        events as the rules read them (:class:`~soccar_gym.scenarios.watch.Watch`).
     :raises ValueError: a client car, or a car given a body or a bot, is not one of the
         match's; a client's car is given a bot; or a bot is not one this package has.
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
@@ -59,7 +68,9 @@ class MatchSimulation:
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,
                  client_cars: Iterable[Car], rng: np.random.Generator,
                  car_bodies: Mapping[Car, CarBody] | None = None,
-                 bots: Mapping[Car, str] | None = None) -> None:
+                 bots: Mapping[Car, str] | None = None, rules: Any = None,
+                 start: Callable[[SoccarArena], None] | None = None,
+                 watch: Callable[..., TickEvents] | None = None) -> None:
         self._team_size = team_size
         self._ticks_per_step = ticks_per_step
         self._rng = rng
@@ -70,8 +81,12 @@ class MatchSimulation:
         if not self._client_cars <= set(self.cars):
             raise ValueError(f"client cars {sorted(car.name for car in self._client_cars)}: "
                              f"cars of this match, {[car.name for car in self.cars]}")
-        self._match = Match(match_ticks)
-        self._arena.place_for_kickoff(self._kickoff_spots())
+        self._match = Match(match_ticks) if rules is None else rules
+        self._watch = watch
+        if start is None:
+            self._arena.place_for_kickoff(self._kickoff_spots())
+        else:
+            start(self._arena)
         self._applied = dict.fromkeys(self.cars, NO_CONTROLS)
         bots = dict(bots or {})
         if not set(bots) <= set(self.cars) - self._client_cars:
@@ -127,6 +142,8 @@ class MatchSimulation:
                 events = self._arena.tick()
             else:
                 self._applied = dict.fromkeys(self.cars, NO_CONTROLS)
+            if self._watch is not None:
+                events = self._watch(self._arena, events, wanted, self._match.physics_runs)
             scores = dict(self._match.score)
             self._apply(self._match.tick(events))
             self._record(events, scores)
@@ -151,7 +168,13 @@ class MatchSimulation:
             BallSnapshot(ball.pos.as_numpy(), ball.vel.as_numpy(), ball.ang_vel.as_numpy(),
                          ball_axes.forward.as_numpy(), ball_axes.right.as_numpy(),
                          ball_axes.up.as_numpy()),
-            tuple(cars), self._arena.pads_active())
+            tuple(cars), self._arena.pads_active(), self._scenario_status())
+
+    def _scenario_status(self) -> ScenarioStatus | None:
+        """An attempt's status with the latest step's marks, or None in a match."""
+        if isinstance(self._match, Match):
+            return None
+        return dataclasses.replace(self._match.status(), events=tuple(sorted(self._step_marks)))
 
     def _bot_controls(self) -> dict[Car, Controls]:
         """Each bot's controls for the next step, from the match as it is now."""
@@ -175,6 +198,8 @@ class MatchSimulation:
             self._arena.place_for_kickoff(self._kickoff_spots())
         if changes.remove_ball:
             self._arena.remove_ball()
+        if changes.place_ball is not None:
+            self._arena.place_ball(*changes.place_ball)
         for team in TEAMS:
             cars = [car for car in changes.respawn if car.team is team]
             if not cars:
@@ -188,6 +213,7 @@ class MatchSimulation:
         self._step_goal: Team | None = None
         self._step_touches = dict.fromkeys(self.cars, False)
         self._step_demolitions = dict.fromkeys(self.cars, False)
+        self._step_marks: set[str] = set()
 
     def _record(self, events: TickEvents, scores_before_tick: dict[Team, int]) -> None:
         for team in TEAMS:
@@ -197,3 +223,4 @@ class MatchSimulation:
             self._step_touches[car] = True
         for car in events.demolished:
             self._step_demolitions[car] = True
+        self._step_marks |= getattr(self._match, "tick_marks", frozenset())

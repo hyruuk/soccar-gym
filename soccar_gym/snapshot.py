@@ -17,6 +17,7 @@ import numpy as np
 
 from .controls import Controls
 from .match import Car, MatchState, Phase, Team, match_cars
+from .scenarios.model import ScenarioStatus
 
 #: The version of :meth:`Snapshot.pack`'s bytes; :meth:`Snapshot.unpack` reads only its own.
 FORMAT_VERSION = 1
@@ -96,6 +97,8 @@ class Snapshot:
     :ivar goal: the team that scored during the step.
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     :ivar pads_active: each boost pad, in RocketSim's order: whether it can be picked up.
+    :ivar scenario: in an attempt at a scenario, its status; ``match`` then holds the attempt's
+        phase, clock and goals. None in a match.
     """
 
     step: int
@@ -104,6 +107,7 @@ class Snapshot:
     ball: BallSnapshot
     cars: tuple[CarSnapshot, ...]
     pads_active: tuple[bool, ...]
+    scenario: ScenarioStatus | None = None
 
     @property
     def team_size(self) -> int:
@@ -116,11 +120,20 @@ class Snapshot:
 
     @property
     def ball_in_play(self) -> np.ndarray | None:
-        """The ball's position, or None while it is out of play after a goal."""
+        """The ball's position, or None while it is out of play: after a goal, or in a
+        scenario without a ball."""
+        if self.scenario is not None and self.scenario.scenario.ball is None:
+            return None
         return None if self.match.phase is Phase.GOAL else self.ball.position
 
     def pack(self) -> bytes:
-        """The snapshot as bytes, which :meth:`unpack` reads back."""
+        """The snapshot as bytes, which :meth:`unpack` reads back.
+
+        :raises ValueError: it is an attempt's: scenarios are not played over a network.
+        """
+        if self.scenario is not None:
+            raise ValueError("an attempt at a scenario has no bytes: scenarios are played on "
+                             "this computer")
         match = self.match
         parts = [
             _HEADER.pack(FORMAT_VERSION, self.team_size, self.step),

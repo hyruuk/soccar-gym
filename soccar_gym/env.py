@@ -1,5 +1,6 @@
 """``Soccar-v0``: a whole soccar match, 1v1, 2v2 or 3v3: against scripted bots on this
-computer, or with other players over a local network."""
+computer, or with other players over a local network; or attempts at scenarios, one an
+episode."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ from .lan.client import ClientStatus, LanClient
 from .lan.protocol import TICKS_PER_STEP, ProtocolError, RoomStatus, ServerFrame, Setup
 from .match import (TEAMS, TICKS_PER_SECOND, Car, CarBody, Phase, Team, match_car_bodies,
                     match_cars)
+from .scenarios.files import Pack, find
+from .scenarios.rules import ATTEMPT_STARTS
 from .snapshot import Snapshot
 from .view import Notice, SoccarView
 
@@ -35,6 +38,11 @@ TEAM_SIZES = (1, 2, 3)
 PLAYER = Car(Team.BLUE, 1)
 #: The values in an observation: the ball's, each car's, each boost pad's and the match's.
 BALL_VALUES, CAR_VALUES, BOOST_PAD_COUNT, MATCH_VALUES = 9, 20, 34, 4
+#: The values an observation ends with in an attempt at a scenario: the next gate's position
+#: and radius, and the gates left to pass; zeros when there is none.
+SCENARIO_VALUES = 5
+#: The orders a pack's scenarios are played in, one an episode.
+SCENARIO_ORDERS = ("sequence", "shuffle")
 
 _MATCH_SAMPLE_FIELDS = ("phase", "seconds_left", "overtime", "overtime_seconds", "blue_score",
                         "orange_score", "goal", "ball_cam", "ball_x", "ball_y", "ball_z",
@@ -46,6 +54,11 @@ _CAR_SAMPLE_FIELDS = ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll", "
 #: What :meth:`SoccarEnv.sample` adds in a LAN match: the client's status and the room's, the
 #: number of the server frame shown, and the delay of the player's controls, in frames.
 LAN_SAMPLE_FIELDS = ("client", "room", "server_frame", "input_delay")
+#: What :meth:`SoccarEnv.sample` adds in an attempt at a scenario: the scenario (``PACK/NAME``),
+#: the attempt's outcome (``passed``, ``failed`` or "") and the mark that ended it, the seconds
+#: it has been live for, the gates passed, and the marks of the step, joined by spaces.
+SCENARIO_SAMPLE_FIELDS = ("scenario", "scenario_outcome", "scenario_reason", "scenario_seconds",
+                          "scenario_gates", "scenario_events")
 #: What a LAN player sees before the first frame of a match comes, by the client's status.
 _NOTICES_WITHOUT_MATCH = {
     ClientStatus.JOINING: Notice("JOINING", "the match"),
@@ -56,9 +69,11 @@ _NOTICES_WITHOUT_MATCH = {
 }
 
 
-def observation_size(team_size: int) -> int:
-    """The number of values in an observation of a match of ``team_size`` cars a team."""
-    return BALL_VALUES + 2 * team_size * CAR_VALUES + BOOST_PAD_COUNT + MATCH_VALUES
+def observation_size(team_size: int, scenario: bool = False) -> int:
+    """The number of values in an observation of a match of ``team_size`` cars a team, or of
+    an attempt at a ``scenario`` in such a match."""
+    return (BALL_VALUES + 2 * team_size * CAR_VALUES + BOOST_PAD_COUNT + MATCH_VALUES
+            + (SCENARIO_VALUES if scenario else 0))
 
 
 def sample_fields(team_size: int) -> tuple[str, ...]:
@@ -127,6 +142,20 @@ class SoccarEnv(gymnasium.Env):
     holds what the step showed, everything it returns follows from it, and :meth:`replay_from`
     shows such records again in place of the network's.
 
+    **Scenarios**: given a ``scenario``, an episode is instead one attempt at a scenario
+    (:mod:`soccar_gym.scenarios`): the ball and the cars start where it says, and the episode
+    terminates when the attempt is passed or failed. The reward is +1 on the step that passes
+    it and 0 otherwise. ``scenario`` names one scenario (``"basics/open-goal"``), which every
+    episode then plays, or a pack (``"basics"``): ``reset(seed=s)`` then plays the pack's
+    scenario number ``s % n`` of its n (``scenario_order="sequence"``) or, with
+    ``"shuffle"``, each scenario once in every n seeds in a row, in an order the seeds fix; a
+    ``reset`` without a seed plays the one after the last; and ``reset(options={"scenario":
+    name or number})`` plays the one it names. So the same seed and actions give the same
+    attempt. The observation ends with :data:`SCENARIO_VALUES` more values, its clock is the
+    attempt's, ``info`` and :meth:`sample` say how the attempt goes
+    (:data:`SCENARIO_SAMPLE_FIELDS`), and ``info["scenario_events"]`` lists the marks of the
+    step.
+
     **Action**: a game controller, by ``input_mode`` (the tables are in
     :mod:`soccar_gym.controls`): ``"digital"``, twelve buttons each held or not
     (``MultiBinary(12)``), the sticks and triggers at full deflection; or ``"analog"``, the
@@ -177,7 +206,16 @@ class SoccarEnv(gymnasium.Env):
         ``"HOST"`` or ``"HOST:PORT"``; None, the default, plays on this computer against bots.
     :param seat: in a LAN match, the player's car, such as ``"orange1"``.
     :param seats: in a LAN match, the cars players drive; bots drive the others.
-    :raises ValueError: an argument is out of range.
+    :param scenario: a scenario or a pack to play attempts at: ``PACK`` or ``PACK/SCENARIO``,
+        PACK a pack's name or the path of its ``.toml`` file; None plays matches.
+        ``match_seconds`` then counts for nothing, and ``bots`` names a bot over the one a
+        scenario gives a car.
+    :param scenario_order: ``"sequence"`` or ``"shuffle"``: the order of a pack's scenarios.
+    :param attempt_start: how an attempt starts: ``"input"``, on the player's first action
+        that is not neutral, everything still until then; ``"countdown"``, after
+        ``attempt_countdown`` seconds; or ``"now"``.
+    :param attempt_countdown: the seconds a ``"countdown"`` start holds everything still.
+    :raises ValueError: an argument is out of range, or a pack's file does not make a pack.
     :raises RuntimeError: frames are asked for, and no OpenGL 3.3 context opens.
     """
 
@@ -190,7 +228,9 @@ class SoccarEnv(gymnasium.Env):
                  controller: Mapping[str, float] | None = None,
                  car_bodies: Mapping[str, str] | None = None,
                  bots: Mapping[str, str] | None = None, server: str | None = None,
-                 seat: str | None = None, seats: Sequence[str] | None = None) -> None:
+                 seat: str | None = None, seats: Sequence[str] | None = None,
+                 scenario: str | None = None, scenario_order: str = "sequence",
+                 attempt_start: str = "input", attempt_countdown: float = 3.0) -> None:
         if (isinstance(match_seconds, bool) or not isinstance(match_seconds, (int, float))
                 or round(match_seconds * TICKS_PER_SECOND) < 1):
             raise ValueError(f"match_seconds {match_seconds!r}: a positive number of seconds, "
@@ -213,6 +253,19 @@ class SoccarEnv(gymnasium.Env):
         self._bots = _bots(bots, team_size)
         if setup is not None and bots:
             raise ValueError("bots: in a LAN match the chaser drives every bot's car")
+        self._chosen_bots = {car: name for car, name in self._bots.items()
+                             if car.name in (bots or {})}
+        self._pack: Pack | None = None
+        self._only_scenario: int | None = None
+        self._scenario_order, self._attempt_start = scenario_order, attempt_start
+        self._scenario_place = -1
+        if scenario is not None:
+            if setup is not None:
+                raise ValueError("scenario: scenarios are played on this computer, not in a "
+                                 "LAN match")
+            self._pack, self._only_scenario = find(scenario)
+            self._check_scenarios(team_size, scenario_order, attempt_start, attempt_countdown)
+            self._countdown_ticks = round(attempt_countdown * TICKS_PER_SECOND)
         self.render_mode = render_mode
         self.metadata = {**self.metadata, "render_fps": TICKS_PER_SECOND / ticks_per_step}
         self._match_ticks = round(match_seconds * TICKS_PER_SECOND)
@@ -220,8 +273,9 @@ class SoccarEnv(gymnasium.Env):
         self._cars = match_cars(team_size)
         #: the fields :meth:`sample` returns (:func:`sample_fields`, and in a LAN match
         #: :data:`LAN_SAMPLE_FIELDS`)
-        self.sample_fields = sample_fields(team_size) + (() if setup is None
-                                                         else LAN_SAMPLE_FIELDS)
+        self.sample_fields = (sample_fields(team_size)
+                              + (() if setup is None else LAN_SAMPLE_FIELDS)
+                              + (() if self._pack is None else SCENARIO_SAMPLE_FIELDS))
         self._ticks_per_step = ticks_per_step
         self._server, self._setup = server, setup
         self._lan: LanClient | None = None
@@ -240,8 +294,8 @@ class SoccarEnv(gymnasium.Env):
             self.action_space = gymnasium.spaces.MultiBinary(BUTTON_COUNT)
         else:
             self.action_space = gymnasium.spaces.Box(ANALOG_LOW, ANALOG_HIGH, dtype=np.float32)
-        self.observation_space = gymnasium.spaces.Box(-np.inf, np.inf,
-                                                      (observation_size(team_size),), np.float32)
+        self.observation_space = gymnasium.spaces.Box(
+            -np.inf, np.inf, (observation_size(team_size, self._pack is not None),), np.float32)
         self._simulation: MatchSimulation | None = None
         self._snapshot: Snapshot | None = None
         self._is_reset = self._is_over = False
@@ -265,10 +319,19 @@ class SoccarEnv(gymnasium.Env):
             self._client_status = ClientStatus.JOINING
             self._view.show_notice(_NOTICES_WITHOUT_MATCH[ClientStatus.JOINING])
             return self._observation(), self._info()
-        from .simulation import MatchSimulation
-        self._simulation = MatchSimulation(self._team_size, self._match_ticks,
-                                           self._ticks_per_step, (PLAYER,), self.np_random,
-                                           self._car_bodies, self._bots)
+        if self._pack is not None:
+            from .scenarios.attempt import attempt_simulation
+            self._scenario_place = self._place_of_scenario(seed, options)
+            self._simulation = attempt_simulation(
+                self._pack.scenarios[self._scenario_index(self._scenario_place)],
+                self._team_size, self._ticks_per_step, (PLAYER,), self.np_random,
+                self._car_bodies, self._chosen_bots, self._attempt_start,
+                self._countdown_ticks)
+        else:
+            from .simulation import MatchSimulation
+            self._simulation = MatchSimulation(self._team_size, self._match_ticks,
+                                               self._ticks_per_step, (PLAYER,), self.np_random,
+                                               self._car_bodies, self._bots)
         self._snapshot = self._simulation.snapshot()
         self._view.start(self._snapshot)
         return self._observation(), self._info()
@@ -287,8 +350,11 @@ class SoccarEnv(gymnasium.Env):
         self._snapshot = self._simulation.snapshot()
         self._view.advance(self._snapshot, self._ticks_per_step / TICKS_PER_SECOND)
         score = self._snapshot.match.score
-        reward = (score[Team.BLUE] - score_before[Team.BLUE]
-                  - (score[Team.ORANGE] - score_before[Team.ORANGE]))
+        if self._snapshot.scenario is not None:
+            reward = int(self._snapshot.scenario.outcome == "passed")
+        else:
+            reward = (score[Team.BLUE] - score_before[Team.BLUE]
+                      - (score[Team.ORANGE] - score_before[Team.ORANGE]))
         return self._observation(), float(reward), self._simulation.has_ended, False, self._info()
 
     def render(self) -> np.ndarray | None:
@@ -312,7 +378,67 @@ class SoccarEnv(gymnasium.Env):
         values = self._snapshot_values()
         if self._lan is not None:
             values += self._lan_values()
+        if self._pack is not None:
+            values += list(self._scenario_values().values())
         return dict(zip(self.sample_fields, values, strict=True))
+
+    @property
+    def pack(self) -> Pack | None:
+        """The pack whose scenarios the env plays attempts at, or None when it plays matches."""
+        return self._pack
+
+    def _check_scenarios(self, team_size: int, order: str, start: str,
+                         countdown: float) -> None:
+        """Refuse scenario arguments that are out of range, and a pack this match cannot play."""
+        if order not in SCENARIO_ORDERS:
+            raise ValueError(f"scenario_order {order!r}: one of {list(SCENARIO_ORDERS)}")
+        if start not in ATTEMPT_STARTS:
+            raise ValueError(f"attempt_start {start!r}: one of {list(ATTEMPT_STARTS)}")
+        if (isinstance(countdown, bool) or not isinstance(countdown, (int, float))
+                or round(countdown * TICKS_PER_SECOND) < 1):
+            raise ValueError(f"attempt_countdown {countdown!r}: a positive number of seconds, "
+                             f"at least one tick")
+        for scenario in self._pack.scenarios:
+            if scenario.team_size > team_size:
+                raise ValueError(f"scenario {self._pack.name}/{scenario.name} takes "
+                                 f"{scenario.team_size} cars a team: team_size {team_size}")
+            for car, start_of_car in scenario.cars.items():
+                if start_of_car.bot is not None and start_of_car.bot not in BOT_NAMES:
+                    raise ValueError(f"scenario {self._pack.name}/{scenario.name}: "
+                                     f"{car.name}'s bot {start_of_car.bot!r} is not one of "
+                                     f"{list(BOT_NAMES)}")
+
+    def _place_of_scenario(self, seed: int | None, options: dict[str, Any] | None) -> int:
+        """Where in the order of the pack's scenarios this episode is: the place its options
+        name, else its seed, else the one after the last episode's."""
+        chosen = (options or {}).get("scenario")
+        if chosen is not None:
+            index = self._pack.index(chosen)
+            if self._only_scenario is not None or self._scenario_order == "sequence":
+                return index
+            block = max(self._scenario_place, 0) // len(self._pack.scenarios)
+            return next(place for place in range(block * len(self._pack.scenarios),
+                                                 (block + 1) * len(self._pack.scenarios))
+                        if self._scenario_index(place) == index)
+        return self._scenario_place + 1 if seed is None else seed
+
+    def _scenario_index(self, place: int) -> int:
+        """The scenario played at ``place`` in the order of the pack's scenarios."""
+        count = len(self._pack.scenarios)
+        if self._only_scenario is not None:
+            return self._only_scenario
+        if self._scenario_order == "sequence":
+            return place % count
+        order = np.random.default_rng(place // count).permutation(count)
+        return int(order[place % count])
+
+    def _scenario_values(self) -> dict[str, Any]:
+        """The values :data:`SCENARIO_SAMPLE_FIELDS` names, from the latest snapshot."""
+        status = self._snapshot.scenario
+        return {"scenario": f"{self._pack.name}/{status.scenario.name}",
+                "scenario_outcome": status.outcome or "", "scenario_reason": status.reason,
+                "scenario_seconds": status.seconds, "scenario_gates": status.gates_passed,
+                "scenario_events": " ".join(status.events)}
 
     def replay_from(self, records: Sequence[bytes]) -> None:
         """Have a LAN match's steps show ``records``, in order, in place of what comes over the
@@ -374,6 +500,14 @@ class SoccarEnv(gymnasium.Env):
             "input_mode": self._input_mode.value,
             "controller": dataclasses.asdict(self._controller_settings),
         }
+        if self._pack is not None:
+            provenance["scenarios"] = {
+                "pack": self._pack.name, "sha256": self._pack.sha256,
+                "names": [scenario.name for scenario in self._pack.scenarios],
+                "only": (None if self._only_scenario is None
+                         else self._pack.scenarios[self._only_scenario].name),
+                "order": self._scenario_order, "attempt_start": self._attempt_start,
+                "attempt_countdown": self._countdown_ticks / TICKS_PER_SECOND}
         if self._lan is not None:
             provenance |= {
                 "server": self._server, "server_address": self._lan.address,
@@ -463,6 +597,11 @@ class SoccarEnv(gymnasium.Env):
         match = snapshot.match
         values += [match.clock_ticks_left / TICKS_PER_SECOND, match.score[Team.BLUE],
                    match.score[Team.ORANGE], match.overtime]
+        if snapshot.scenario is not None:
+            gate, status = snapshot.scenario.next_gate, snapshot.scenario
+            values += ([0.0] * SCENARIO_VALUES if gate is None else
+                       [*gate.position, gate.radius,
+                        len(status.scenario.gates) - status.gates_passed])
         return np.array(values, dtype=np.float32)
 
     def _info(self) -> dict[str, Any]:
@@ -474,6 +613,9 @@ class SoccarEnv(gymnasium.Env):
                     "orange_score": match.score[Team.ORANGE]}
         if self._lan is not None:
             info["seat"] = self._view.car.name
+        if self._pack is not None:
+            info |= self._scenario_values()
+            info["scenario_events"] = list(self._snapshot.scenario.events)
         return info
 
 

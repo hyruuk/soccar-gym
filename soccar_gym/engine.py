@@ -123,6 +123,7 @@ class SoccarArena:
         mutator.respawn_delay = _NEVER_SECONDS
         self._arena.set_mutator_config(mutator)
         self._spawn_boost = mutator.car_spawn_boost_amount
+        self._boost_used_per_second = mutator.boost_used_per_second
         self._goal_line_y = mutator.goal_base_threshold_y + mutator.ball_radius
         self.cars = match_cars(team_size)
         self.car_bodies = match_car_bodies(team_size, car_bodies)
@@ -191,6 +192,60 @@ class SoccarArena:
         boost."""
         x, y, yaw = RocketSim.RLConst.CAR_RESPAWN_LOCATIONS_SOCCAR[spot]
         self._place_car(car, x, y, RocketSim.RLConst.CAR_RESPAWN_Z, yaw, on_ground=False)
+
+    def place_ball(self, position: Sequence[float], velocity: Sequence[float] = (0.0, 0.0, 0.0),
+                   angular_velocity: Sequence[float] = (0.0, 0.0, 0.0)) -> None:
+        """Set the ball at ``position`` (uu) with ``velocity`` (uu/s) and ``angular_velocity``
+        (rad/s). Without velocity it stays there, in the air too, until a car touches it."""
+        self._arena.ball.set_state(RocketSim.BallState(
+            pos=RocketSim.Vec(*position), vel=RocketSim.Vec(*velocity),
+            ang_vel=RocketSim.Vec(*angular_velocity)))
+
+    def place_car(self, car: Car, position: Sequence[float], yaw: float = 0.0,
+                  pitch: float = 0.0, roll: float = 0.0,
+                  velocity: Sequence[float] = (0.0, 0.0, 0.0),
+                  angular_velocity: Sequence[float] = (0.0, 0.0, 0.0),
+                  boost: float | None = None, jumped_ago: float | None = None) -> None:
+        """Set ``car`` at ``position`` (uu), turned by ``yaw``, ``pitch`` and ``roll`` (rad),
+        as given: nothing is mirrored for orange.
+
+        :param boost: 0 to 100; None for the spawn boost.
+        :param jumped_ago: for a car set in the air, the seconds since it jumped. RocketSim
+            takes a car set in the air for one that never jumped, which keeps its dodge until
+            it lands; with this, the car has what is left to one that jumped so long ago.
+        """
+        on_wheels = jumped_ago is None and position[2] <= RocketSim.RLConst.CAR_SPAWN_REST_Z + 10
+        state = RocketSim.CarState(
+            pos=RocketSim.Vec(*position), vel=RocketSim.Vec(*velocity),
+            ang_vel=RocketSim.Vec(*angular_velocity),
+            rot_mat=RocketSim.Angle(yaw, pitch, roll).as_rot_mat(),
+            boost=self._spawn_boost if boost is None else boost, is_on_ground=on_wheels)
+        if jumped_ago is not None:
+            state.has_jumped = True
+            state.air_time_since_jump = jumped_ago
+            state.air_time = jumped_ago
+        self._rocketsim_cars[car].set_state(state)
+        self._demolished[car] = False
+
+    def hold_out(self, car: Car) -> None:
+        """Keep ``car`` out of play for good, as a demolished car that never comes back:
+        nothing touches it, and it changes nothing of what the others do."""
+        self._rocketsim_cars[car].set_state(RocketSim.CarState(
+            is_demoed=True, demo_respawn_timer=_NEVER_SECONDS))
+        self._demolished[car] = True
+
+    def set_pads(self, active: bool) -> None:
+        """Put every boost pad up, or take them all away for good."""
+        state = (RocketSim.BoostPadState(is_active=True, cooldown=0.0) if active
+                 else RocketSim.BoostPadState(is_active=False, cooldown=_NEVER_SECONDS))
+        for pad in self._pads:
+            pad.set_state(state)
+
+    def set_boost_use(self, unlimited: bool) -> None:
+        """Whether boosting uses boost up, as it does in a match, or none at all."""
+        mutator = self._arena.get_mutator_config()
+        mutator.boost_used_per_second = 0.0 if unlimited else self._boost_used_per_second
+        self._arena.set_mutator_config(mutator)
 
     def set_controls(self, car: Car, controls: Controls) -> None:
         """The controls ``car`` takes from the next tick on."""

@@ -1,0 +1,287 @@
+"""A scenario: one situation with a goal, played as one attempt.
+
+A scenario says where the ball and the cars start, what passes an attempt, what fails it, and
+how long it may last. What happens in an attempt is told in *marks*, the names of things the
+player's car did or that happened to the ball during a tick (:data:`MARKS`):
+
+================  ============================================================================
+``goal``          the ball crossed orange's goal line
+``conceded``      the ball crossed blue's goal line
+``touch``         the player's car touched the ball
+``aerial_touch``  it touched the ball while off its wheels (fewer than three of them on a
+                  surface just before), the ball's centre above :data:`AERIAL_BALL_HEIGHT`
+``ball_landed``   the ball came down onto the floor
+``landed``        the player's car came down onto its wheels after
+                  :data:`LANDING_AIR_SECONDS` or more in the air
+``gates``         the player's car passed the last of the scenario's gates, each in its turn
+``time``          the time limit ran out (with ``after_time="until_ball_lands"``, the ball
+                  then touched the floor, or still hangs where it was set, untouched)
+================  ============================================================================
+
+An attempt is passed on the first tick with one of the scenario's ``passes``, and failed on the
+first with one of its ``fails`` or with ``time``; a tick with both passes. A goal that neither
+passes nor fails it puts the ball back where it started. With
+``after_time="pass"``, ``time`` passes it instead: the scenario is to hold out, a save say.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+from ..match import TICKS_PER_SECOND, Car, Team
+
+Vector = tuple[float, float, float]
+
+#: The car the player drives: blue's first.
+PLAYER = Car(Team.BLUE, 1)
+#: The height of the ball's centre when it rests on the floor, and of a car's origin on its
+#: wheels (RocketSim's).
+BALL_REST_Z, CAR_REST_Z = 93.15, 17.0
+#: A touch is an aerial touch when the ball's centre is above this: out of a grounded car's
+#: reach.
+AERIAL_BALL_HEIGHT = 250.0
+#: A car lands when its wheels come down after at least this long in the air.
+LANDING_AIR_SECONDS = 0.25
+#: What a scenario's ``passes`` and ``fails`` may name.
+MARKS = ("goal", "conceded", "touch", "aerial_touch", "ball_landed", "landed", "gates")
+#: What ``after_time`` may be: fail at 0:00, play on until the ball touches the floor and fail
+#: then, or pass at 0:00.
+AFTER_TIME = ("fail", "until_ball_lands", "pass")
+_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
+_ZERO: Vector = (0.0, 0.0, 0.0)
+
+
+def _vector(value, what: str) -> Vector:
+    try:
+        x, y, z = (float(number) for number in value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} {value!r}: three numbers") from None
+    if not all(math.isfinite(number) for number in (x, y, z)):
+        raise ValueError(f"{what} {value!r}: three finite numbers")
+    return (x, y, z)
+
+
+def _number(value, what: str, lowest: float = -math.inf, highest: float = math.inf) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not lowest <= value <= highest:
+        raise ValueError(f"{what} {value!r}: a number from {lowest} to {highest}")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class BallStart:
+    """Where the ball starts: its position (uu), velocity (uu/s) and angular velocity (rad/s).
+
+    A ball started with no velocity stays where it is, in the air too, until a car touches it.
+    """
+
+    position: Vector = (0.0, 0.0, BALL_REST_Z)
+    velocity: Vector = _ZERO
+    angular_velocity: Vector = _ZERO
+
+    def __post_init__(self) -> None:
+        for name in ("position", "velocity", "angular_velocity"):
+            object.__setattr__(self, name, _vector(getattr(self, name), f"the ball's {name}"))
+
+
+@dataclass(frozen=True)
+class CarStart:
+    """Where a car starts.
+
+    :ivar position: its origin, in uu; on its wheels it rests at :data:`CAR_REST_Z`.
+    :ivar yaw, pitch, roll: its rotation, in radians.
+    :ivar velocity, angular_velocity: in uu/s and rad/s.
+    :ivar boost: 0 to 100; None for the scenario's ``boost``.
+    :ivar jumped_ago: for a car that starts in the air: the seconds since it jumped. RocketSim
+        takes a car set in the air for one that never jumped, which keeps its dodge until it
+        lands; with this, it has what a car that jumped so long ago has left.
+    :ivar bot: the bot that drives it (:data:`~soccar_gym.bots.BOT_NAMES`); None for the
+        default one. The player's car has none.
+    """
+
+    position: Vector
+    yaw: float = 0.0
+    pitch: float = 0.0
+    roll: float = 0.0
+    velocity: Vector = _ZERO
+    angular_velocity: Vector = _ZERO
+    boost: float | None = None
+    jumped_ago: float | None = None
+    bot: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("position", "velocity", "angular_velocity"):
+            object.__setattr__(self, name, _vector(getattr(self, name), f"a car's {name}"))
+        for name in ("yaw", "pitch", "roll"):
+            object.__setattr__(self, name, _number(getattr(self, name), f"a car's {name}"))
+        if self.boost is not None:
+            object.__setattr__(self, "boost", _number(self.boost, "a car's boost", 0.0, 100.0))
+        if self.jumped_ago is not None:
+            object.__setattr__(self, "jumped_ago",
+                               _number(self.jumped_ago, "a car's jumped_ago", 0.0))
+        if self.bot is not None and not isinstance(self.bot, str):
+            raise ValueError(f"a car's bot {self.bot!r}: a bot's name")
+
+
+@dataclass(frozen=True)
+class Gate:
+    """A ring to pass through: a disc in the air, which nothing collides with.
+
+    :ivar position: its centre, in uu.
+    :ivar radius: in uu; the car's origin has to cross the disc.
+    :ivar normal: the direction the disc faces.
+    :ivar one_way: whether only a pass along ``normal`` counts; otherwise both ways do.
+    """
+
+    position: Vector
+    radius: float = 250.0
+    normal: Vector = (0.0, 1.0, 0.0)
+    one_way: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "position", _vector(self.position, "a gate's position"))
+        object.__setattr__(self, "radius", _number(self.radius, "a gate's radius", 1.0))
+        normal = _vector(self.normal, "a gate's normal")
+        length = math.sqrt(sum(part * part for part in normal))
+        if length < 1e-6:
+            raise ValueError(f"a gate's normal {self.normal!r}: a direction, not zero")
+        object.__setattr__(self, "normal", tuple(part / length for part in normal))
+        if not isinstance(self.one_way, bool):
+            raise ValueError(f"a gate's one_way {self.one_way!r}: true or false")
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One situation with a goal.
+
+    :ivar name: what it is called in files and logs: lower-case words joined by hyphens.
+    :ivar title: its name on screen.
+    :ivar instructions: one line that tells the player what to do.
+    :ivar cars: where each car that takes part starts; the player's (:data:`PLAYER`) always
+        does. A car of the match that is left out is held out of play for the whole attempt.
+    :ivar ball: where the ball starts, or None for a scenario without a ball.
+    :ivar gates: the rings to pass, in order.
+    :ivar passes, fails: the marks that pass and that fail an attempt (:data:`MARKS`).
+    :ivar time_limit: seconds; None for no limit. A scenario with neither a limit nor a way to
+        pass or fail never ends: free play.
+    :ivar after_time: one of :data:`AFTER_TIME`.
+    :ivar boost: the boost each car starts with, unless its start says otherwise.
+    :ivar unlimited_boost: whether boosting uses none up.
+    :ivar pads: whether the boost pads are there to pick up.
+    :raises ValueError: a value that does not make a scenario.
+    """
+
+    name: str
+    cars: Mapping[Car, CarStart]
+    ball: BallStart | None = field(default_factory=BallStart)
+    title: str = ""
+    instructions: str = ""
+    gates: tuple[Gate, ...] = ()
+    passes: tuple[str, ...] = ()
+    fails: tuple[str, ...] = ()
+    time_limit: float | None = 10.0
+    after_time: str = "fail"
+    boost: float = 100.0
+    unlimited_boost: bool = True
+    pads: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not _NAME.match(self.name):
+            raise ValueError(f"scenario name {self.name!r}: lower-case letters and digits, in "
+                             f"words joined by hyphens")
+        what = f"scenario {self.name}"
+        for name in ("title", "instructions"):
+            if not isinstance(getattr(self, name), str):
+                raise ValueError(f"{what}: its {name} is text")
+        cars = dict(self.cars)
+        if PLAYER not in cars or not all(isinstance(car, Car) and isinstance(start, CarStart)
+                                         for car, start in cars.items()):
+            raise ValueError(f"{what}: cars and where each starts, {PLAYER.name}'s among them")
+        if cars[PLAYER].bot is not None:
+            raise ValueError(f"{what}: the player drives {PLAYER.name}, no bot does")
+        object.__setattr__(self, "cars", MappingProxyType(cars))
+        if self.ball is not None and not isinstance(self.ball, BallStart):
+            raise ValueError(f"{what}: its ball is a BallStart, or None")
+        object.__setattr__(self, "gates", tuple(self.gates))
+        if not all(isinstance(gate, Gate) for gate in self.gates):
+            raise ValueError(f"{what}: its gates are Gates")
+        for name in ("passes", "fails"):
+            marks = (getattr(self, name),) if isinstance(getattr(self, name), str) \
+                else tuple(getattr(self, name))
+            unknown = [mark for mark in marks if mark not in MARKS]
+            if unknown:
+                raise ValueError(f"{what}: {name} {unknown} are not marks, {list(MARKS)}")
+            object.__setattr__(self, name, marks)
+        if set(self.passes) & set(self.fails):
+            raise ValueError(f"{what}: {sorted(set(self.passes) & set(self.fails))} both pass "
+                             f"and fail it")
+        if "gates" in self.passes + self.fails and not self.gates:
+            raise ValueError(f"{what}: it counts on gates and has none")
+        if self.ball is None and {"goal", "conceded", "touch", "aerial_touch",
+                                  "ball_landed"} & set(self.passes + self.fails):
+            raise ValueError(f"{what}: it counts on the ball and has none")
+        if self.time_limit is not None:
+            limit = _number(self.time_limit, f"{what}: time_limit", 1.0 / TICKS_PER_SECOND)
+            object.__setattr__(self, "time_limit", limit)
+        if self.after_time not in AFTER_TIME:
+            raise ValueError(f"{what}: after_time {self.after_time!r} is not one of "
+                             f"{list(AFTER_TIME)}")
+        if self.time_limit is None and self.after_time != "fail":
+            raise ValueError(f"{what}: after_time {self.after_time!r}, and it has no time limit")
+        if self.time_limit is not None and not self.passes and self.after_time != "pass":
+            raise ValueError(f"{what}: with a time limit, something has to pass it")
+        if self.after_time == "until_ball_lands" and self.ball is None:
+            raise ValueError(f"{what}: until_ball_lands, and it has no ball")
+        object.__setattr__(self, "boost", _number(self.boost, f"{what}: boost", 0.0, 100.0))
+        for name in ("unlimited_boost", "pads"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{what}: {name} is true or false")
+
+    @property
+    def time_limit_ticks(self) -> int | None:
+        """The time limit in physics ticks, or None without one."""
+        return None if self.time_limit is None else round(self.time_limit * TICKS_PER_SECOND)
+
+    @property
+    def team_size(self) -> int:
+        """The cars a team a match needs for this scenario's cars."""
+        return max(car.number for car in self.cars)
+
+
+@dataclass(frozen=True)
+class ScenarioStatus:
+    """An attempt at one moment, as the on-screen display, the observation and the logs read it.
+
+    :ivar waiting: whether the attempt has yet to start (it waits for the player's first input,
+        or for its countdown).
+    :ivar outcome: ``"passed"`` or ``"failed"`` once it is over, else None.
+    :ivar reason: the mark that ended it.
+    :ivar ticks: the physics ticks it has been live for.
+    :ivar ticks_left: the ticks left of its time limit, or None without one.
+    :ivar gates_passed: how many of its gates the player has passed.
+    :ivar events: the marks of the latest step, in alphabetical order.
+    """
+
+    scenario: Scenario
+    waiting: bool
+    outcome: str | None
+    reason: str
+    ticks: int
+    ticks_left: int | None
+    gates_passed: int
+    events: tuple[str, ...] = ()
+
+    @property
+    def seconds(self) -> float:
+        """The seconds the attempt has been live for."""
+        return self.ticks / TICKS_PER_SECOND
+
+    @property
+    def next_gate(self) -> Gate | None:
+        """The gate to pass next, or None when none is left."""
+        gates = self.scenario.gates
+        return gates[self.gates_passed] if self.gates_passed < len(gates) else None

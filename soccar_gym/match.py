@@ -137,11 +137,14 @@ class ArenaChanges:
         boost pad up.
     :ivar remove_ball: take the ball out of play until that kickoff.
     :ivar respawn: the demolished cars that come back now, each at a respawn spot.
+    :ivar place_ball: set the ball at this position, with this velocity and this angular
+        velocity; None leaves it be.
     """
 
     kickoff: bool = False
     remove_ball: bool = False
     respawn: tuple[Car, ...] = ()
+    place_ball: tuple[tuple[float, float, float], ...] | None = None
 
 
 @dataclass(frozen=True)
