@@ -1,6 +1,7 @@
-"""A scripted driver for the tests: it drives or flies the player's car at a point, crudely.
+"""Scripted drivers for the tests: a pilot that drives or flies the player's car at a point,
+crudely, and scripts that do one mechanic by rote from a scenario's own start.
 
-It shows that a scenario can be passed from its start, not how well it can be played.
+They show that a scenario can be passed from its start, not how well it can be played.
 """
 
 from __future__ import annotations
@@ -121,6 +122,203 @@ class Pilot:
         roll = _clamp(-2.0 * car.roll + 0.5 * (angular @ car.forward))
         return Controls(throttle=1.0, pitch=pitch, yaw=yaw, roll=roll, jump=ticks < 24,
                         boost=lead @ car.forward > 0.8 and size > _BOOST / 2)
+
+
+def _steer_at(car, target) -> tuple[float, float]:
+    """The steer that turns ``car`` at ``target``, and how far off it is over the floor."""
+    offset = np.asarray(target, float) - np.asarray(car.position, float)
+    return (_clamp(3.0 * math.atan2(offset @ car.right, offset @ car.forward)),
+            math.hypot(offset[0], offset[1]))
+
+
+def _on_the_roof(snapshot) -> tuple[float, float, float, float]:
+    """Where the ball is over the car, along its forward and right axes, and how fast it moves
+    over it along each."""
+    car = snapshot.car(PLAYER)
+    offset = np.asarray(snapshot.ball.position, float) - np.asarray(car.position, float)
+    drift = np.asarray(snapshot.ball.velocity, float) - np.asarray(car.velocity, float)
+    return (float(offset @ car.forward), float(offset @ car.right),
+            float(drift @ car.forward), float(drift @ car.right))
+
+
+class Script:
+    """A driver that goes by the steps since the attempt began: a mechanic done by rote, from
+    the scenario's own start. ``step`` counts the controls it has given."""
+
+    def __init__(self) -> None:
+        self.step = -1
+
+    def controls(self, snapshot) -> Controls:
+        self.step += 1
+        return self.at(self.step, snapshot)
+
+    def at(self, step: int, snapshot) -> Controls:
+        raise NotImplementedError
+
+
+class Idle(Script):
+    def at(self, step, snapshot):
+        return Controls()
+
+
+class DriveAtBall(Script):
+    """Drives at the ball, on the floor and up a wall alike, slower through a sharp turn."""
+
+    def at(self, step, snapshot):
+        steer, _ = _steer_at(snapshot.car(PLAYER), snapshot.ball.position)
+        return Controls(throttle=1.0 if abs(steer) < 1.0 else 0.3, steer=steer)
+
+
+class DodgeShot(Script):
+    """Drives at the ball and flips forward into it from ``dodge_within`` uu."""
+
+    def __init__(self, dodge_within: float = 320.0) -> None:
+        super().__init__()
+        self._within, self._jumped_at = dodge_within, None
+
+    def at(self, step, snapshot):
+        steer, distance = _steer_at(snapshot.car(PLAYER), snapshot.ball.position)
+        if self._jumped_at is None and distance < self._within:
+            self._jumped_at = step
+        if self._jumped_at is None:
+            return Controls(throttle=1.0, steer=steer)
+        since = step - self._jumped_at
+        if since < 3:
+            return Controls(throttle=1.0, jump=True)
+        if since in (4, 5):
+            return Controls(throttle=1.0, jump=True, pitch=-1.0)
+        return Controls(throttle=1.0, steer=steer if since > 60 else 0.0)
+
+
+class HalfFlip(Script):
+    """Reverses, flips backward, cancels the flip a quarter of a second in and rolls onto its
+    wheels; ``cancel`` False leaves the backflip to turn."""
+
+    def __init__(self, cancel: bool = True) -> None:
+        super().__init__()
+        self._cancel = cancel
+
+    def at(self, step, snapshot):
+        if step < 20:
+            return Controls(throttle=-1.0)
+        if step < 23:
+            return Controls(throttle=-1.0, jump=True)
+        since = step - 24                       # steps since the dodge
+        if since < 0:
+            return Controls(throttle=-1.0)
+        if since < 15 or not self._cancel:
+            return Controls(throttle=-1.0, jump=since < 2, pitch=1.0)
+        return Controls(throttle=1.0, boost=since >= 28, pitch=-1.0 if since < 38 else 0.0,
+                        roll=1.0 if 28 <= since < 58 else 0.0)
+
+
+class Wavedash(Script):
+    """A small hop with the nose up, and a forward dodge just before the wheels come down;
+    ``dodge_below`` is how low the car is when it dodges."""
+
+    def __init__(self, dodge_below: float = 45.0) -> None:
+        super().__init__()
+        self._below, self._dodged_at = dodge_below, None
+
+    def at(self, step, snapshot):
+        car = snapshot.car(PLAYER)
+        if step < 10:
+            return Controls(throttle=1.0)
+        if step < 12:
+            return Controls(throttle=1.0, jump=True)
+        if self._dodged_at is None:
+            if step > 14 and car.velocity[2] < 0 and car.position[2] < self._below:
+                self._dodged_at = step
+            else:
+                return Controls(throttle=1.0, pitch=0.6 if step < 24 else 0.0)
+        return Controls(throttle=1.0, jump=step < self._dodged_at + 2,
+                        pitch=-1.0 if step < self._dodged_at + 2 else 0.0)
+
+
+class Aerial(Script):
+    """Jumps with the nose pulled up and the boost on, then flies nose first at the ball;
+    ``second_jump_at`` is the step of a second jump, stick let go, or None for none."""
+
+    def __init__(self, second_jump_at: int | None = 13, cruise: float = 1700.0) -> None:
+        super().__init__()
+        self._second, self._cruise = second_jump_at, cruise
+
+    def at(self, step, snapshot):
+        car = snapshot.car(PLAYER)
+        offset = np.asarray(snapshot.ball.position, float) - np.asarray(car.position, float)
+        wanted = (1.5 * (self._cruise * offset / np.linalg.norm(offset)
+                         - np.asarray(car.velocity, float)) + [0.0, 0.0, _GRAVITY])
+        lead = wanted / np.linalg.norm(wanted)
+        angular = np.asarray(car.angular_velocity, float)
+        pitch = _clamp(4.0 * math.asin(_clamp(lead @ car.up)) + 0.9 * (angular @ car.right))
+        yaw = _clamp(4.0 * math.asin(_clamp(lead @ car.right)) - 0.9 * (angular @ car.up))
+        roll = _clamp(-2.0 * car.roll + 0.5 * (angular @ car.forward))
+        boost = bool(lead @ car.forward > 0.7) or step < 20
+        if self._second is not None:
+            if self._second <= step < self._second + 2:
+                return Controls(throttle=1.0, boost=boost, jump=True)
+            if step == self._second - 1:
+                return Controls(throttle=1.0, boost=boost, pitch=pitch)
+        held = step < (12 if self._second is None else min(12, self._second - 1))
+        return Controls(throttle=1.0, boost=boost, jump=held, pitch=pitch if step else 1.0,
+                        yaw=yaw, roll=roll)
+
+
+class Carry(Script):
+    """Keeps the ball on the roof: speeds up as the ball rolls forward and steers under it,
+    toward the next gate if there is one, which also brings it under a ball that falls ahead of
+    it. With ``flick_at`` it jumps on that step and flips forward under the ball."""
+
+    def __init__(self, flick_at: int | None = None) -> None:
+        super().__init__()
+        self._flick_at = flick_at
+
+    def at(self, step, snapshot):
+        car = snapshot.car(PLAYER)
+        ahead, beside, drift_ahead, drift_beside = _on_the_roof(snapshot)
+        if self._flick_at is not None and step >= self._flick_at:
+            since = step - self._flick_at
+            return Controls(throttle=1.0, jump=since < 12 or since in (14, 15),
+                            pitch=-1.0 if since in (14, 15) else 0.0)
+        steer = 0.02 * beside + 0.01 * drift_beside
+        gate = snapshot.scenario.next_gate
+        if gate is not None:
+            to_gate = np.asarray(gate.position, float) - np.asarray(car.position, float)
+            steer += 0.6 * math.atan2(to_gate @ car.right, to_gate @ car.forward)
+        return Controls(throttle=_clamp(0.03 * (ahead - 15.0) + 0.01 * drift_ahead),
+                        steer=_clamp(steer))
+
+
+class SpeedFlip(Script):
+    """Boosts off, jumps, dodges ``degrees`` off straight ahead and pulls the stick back at once
+    to cancel the flip; then drives at the ball or the next gate, if there is one. With
+    ``cancel`` False the flip is left to turn; with ``flip`` False it only drives."""
+
+    def __init__(self, degrees: float = 31.0, cancel: bool = True, flip: bool = True) -> None:
+        super().__init__()
+        ahead, aside = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        self._pitch, self._yaw = -ahead / max(ahead, aside), aside / max(ahead, aside)
+        self._cancel, self._flip = cancel, flip
+
+    def at(self, step, snapshot):
+        car = snapshot.car(PLAYER)
+        if self._flip and 20 <= step < 23:
+            return Controls(throttle=1.0, boost=True, jump=True)
+        if self._flip and step in (24, 25):
+            return Controls(throttle=1.0, boost=True, jump=True, pitch=self._pitch,
+                            yaw=self._yaw)
+        if self._flip and 26 <= step < 66:
+            return Controls(throttle=1.0, boost=True, pitch=1.0 if self._cancel else 0.0)
+        steer = 0.0
+        gate = snapshot.scenario.next_gate
+        has_ball = snapshot.scenario.scenario.ball is not None
+        target = (gate.position if gate is not None
+                  else snapshot.ball.position if has_ball else None)
+        if target is not None and step >= 66 or not self._flip and target is not None:
+            steer, _ = _steer_at(car, target)
+        if car.is_on_ground:
+            return Controls(throttle=1.0, boost=True, steer=steer)
+        return Controls(throttle=1.0, boost=True, yaw=steer, roll=_clamp(-2.0 * car.roll))
 
 
 def analog_action(controls: Controls) -> np.ndarray:

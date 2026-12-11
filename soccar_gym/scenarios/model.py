@@ -14,6 +14,26 @@ player's car did or that happened to the ball during a tick (:data:`MARKS`):
 ``landed``        the player's car came down onto its wheels after
                   :data:`LANDING_AIR_SECONDS` or more in the air
 ``gates``         the player's car passed the last of the scenario's gates, each in its turn
+``wall_touch``    it touched the ball while driving on a wall: on its wheels just before, on a
+                  surface steeper than :data:`WALL_DEGREES`
+``fast_aerial``   an ``aerial_touch`` by a car that jumped twice on its way up: the second
+                  jump, not a dodge
+``carry``         the ball rode on the car, which was on its wheels, for
+                  :data:`CARRY_SECONDS`: its centre :data:`CARRY_ABOVE` over the car along the
+                  car's up axis and less than :data:`CARRY_BESIDE` off that axis
+``flick``         a touch in a dodge, at most :data:`FLICK_SECONDS` after a ``carry`` ended,
+                  that left the ball at least :data:`FLICK_SPEED_GAIN` faster than it was when
+                  the dodge began
+``wavedash``      the car came down onto its wheels at most :data:`WAVEDASH_SECONDS` after it
+                  dodged, at least :data:`WAVEDASH_SPEED_GAIN` faster over the floor than it
+                  was just before the dodge
+``half_flip``     at most :data:`HALF_FLIP_SECONDS` after a backward dodge the car was on its
+                  wheels, facing at least :data:`HALF_FLIP_DEGREES` away from where it faced
+                  when it dodged
+``speed_flip``    the car came down onto its wheels at most :data:`SPEED_FLIP_SECONDS` after
+                  a dodge :data:`SPEED_FLIP_DEGREES` off straight ahead, its nose never more
+                  than :data:`SPEED_FLIP_NOSE_DEGREES` below level on the way: a diagonal
+                  flip, cancelled
 ``time``          the time limit ran out (with ``after_time="until_ball_lands"``, the ball
                   then touched the floor, or still hangs where it was set, untouched)
 ================  ============================================================================
@@ -22,6 +42,14 @@ An attempt is passed on the first tick with one of the scenario's ``passes``, an
 first with one of its ``fails`` or with ``time``; a tick with both passes. A goal that neither
 passes nor fails it puts the ball back where it started. With
 ``after_time="pass"``, ``time`` passes it instead: the scenario is to hold out, a save say.
+
+Where the numbers of the trick marks come from. ``carry``, ``flick`` and ``wavedash`` are as
+rocket-drills and subtr-actor, two published analysers of Rocket League play, count them. The
+others are this package's, set from what the mechanic does in RocketSim: a half-flip scripted
+here lands 1.2 s after its dodge, facing 164 degrees away, where a plain backflip lands facing
+the way it faced; a speed flip's nose stays within 26 degrees of level and it lands after
+1.1 s, where the same flip left to turn tips the nose 68 degrees down or more. Guides to the speed flip
+ask for a dodge 20 to 45 degrees off the line of travel.
 """
 
 from __future__ import annotations
@@ -46,8 +74,28 @@ BALL_REST_Z, CAR_REST_Z = 93.15, 17.0
 AERIAL_BALL_HEIGHT = 250.0
 #: A car lands when its wheels come down after at least this long in the air.
 LANDING_AIR_SECONDS = 0.25
+#: A car drives on a wall when the surface under its wheels is steeper than this.
+WALL_DEGREES = 60.0
+#: The ball rides on a car while its centre is this far over the car's own, along the car's up
+#: axis (it rests on an Octane's roof at 133), and less than this far off that axis.
+CARRY_ABOVE, CARRY_BESIDE = (100.0, 230.0), 110.0
+#: How long the ball has to ride for a carry.
+CARRY_SECONDS = 1.0
+#: A flick comes at most this long after a carry ended, and speeds the ball up by this (uu/s).
+FLICK_SECONDS, FLICK_SPEED_GAIN = 0.7, 325.0
+#: A wavedash lands at most this long after its dodge, this much faster (uu/s).
+WAVEDASH_SECONDS, WAVEDASH_SPEED_GAIN = 0.3, 350.0
+#: A half-flip has the car on its wheels this soon after a backward dodge, turned this far.
+HALF_FLIP_SECONDS, HALF_FLIP_DEGREES = 1.5, 135.0
+#: A speed flip's dodge is this far off straight ahead, lands this soon, and keeps the nose
+#: at most this far below level.
+SPEED_FLIP_DEGREES, SPEED_FLIP_SECONDS, SPEED_FLIP_NOSE_DEGREES = (15.0, 50.0), 1.25, 30.0
 #: What a scenario's ``passes`` and ``fails`` may name.
-MARKS = ("goal", "conceded", "touch", "aerial_touch", "ball_landed", "landed", "gates")
+MARKS = ("goal", "conceded", "touch", "aerial_touch", "ball_landed", "landed", "gates",
+         "wall_touch", "fast_aerial", "carry", "flick", "wavedash", "half_flip", "speed_flip")
+#: The marks that take a ball.
+BALL_MARKS = frozenset({"goal", "conceded", "touch", "aerial_touch", "ball_landed", "wall_touch",
+                        "fast_aerial", "carry", "flick"})
 #: What ``after_time`` may be: fail at 0:00, play on until the ball touches the floor and fail
 #: then, or pass at 0:00.
 AFTER_TIME = ("fail", "until_ball_lands", "pass")
@@ -172,6 +220,8 @@ class Scenario:
     :ivar boost: the boost each car starts with, unless its start says otherwise.
     :ivar unlimited_boost: whether boosting uses none up.
     :ivar pads: whether the boost pads are there to pick up.
+    :ivar ball_cam: whether the player's camera starts on ball cam; car cam if not. The
+        player's ball cam button switches as ever.
     :raises ValueError: a value that does not make a scenario.
     """
 
@@ -188,6 +238,7 @@ class Scenario:
     boost: float = 100.0
     unlimited_boost: bool = True
     pads: bool = False
+    ball_cam: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not _NAME.match(self.name):
@@ -221,8 +272,7 @@ class Scenario:
                              f"and fail it")
         if "gates" in self.passes + self.fails and not self.gates:
             raise ValueError(f"{what}: it counts on gates and has none")
-        if self.ball is None and {"goal", "conceded", "touch", "aerial_touch",
-                                  "ball_landed"} & set(self.passes + self.fails):
+        if self.ball is None and BALL_MARKS & set(self.passes + self.fails):
             raise ValueError(f"{what}: it counts on the ball and has none")
         if self.time_limit is not None:
             limit = _number(self.time_limit, f"{what}: time_limit", 1.0 / TICKS_PER_SECOND)
@@ -237,7 +287,7 @@ class Scenario:
         if self.after_time == "until_ball_lands" and self.ball is None:
             raise ValueError(f"{what}: until_ball_lands, and it has no ball")
         object.__setattr__(self, "boost", _number(self.boost, f"{what}: boost", 0.0, 100.0))
-        for name in ("unlimited_boost", "pads"):
+        for name in ("unlimited_boost", "pads", "ball_cam"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{what}: {name} is true or false")
 

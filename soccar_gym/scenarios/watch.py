@@ -8,14 +8,18 @@ reads; it changes nothing.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..controls import NO_CONTROLS, Controls
 from ..match import TICKS_PER_SECOND, Car, Team, TickEvents
-from .model import (AERIAL_BALL_HEIGHT, BALL_REST_Z, CAR_REST_Z, LANDING_AIR_SECONDS, PLAYER,
-                    Gate, Scenario, Vector)
+from .model import (AERIAL_BALL_HEIGHT, BALL_REST_Z, CAR_REST_Z, CARRY_ABOVE, CARRY_BESIDE,
+                    CARRY_SECONDS, FLICK_SECONDS, FLICK_SPEED_GAIN, HALF_FLIP_DEGREES,
+                    HALF_FLIP_SECONDS, LANDING_AIR_SECONDS, PLAYER, SPEED_FLIP_DEGREES,
+                    SPEED_FLIP_NOSE_DEGREES, SPEED_FLIP_SECONDS, WALL_DEGREES, WAVEDASH_SECONDS,
+                    WAVEDASH_SPEED_GAIN, Gate, Scenario, Vector)
 
 if TYPE_CHECKING:
     from ..engine import SoccarArena
@@ -24,6 +28,32 @@ if TYPE_CHECKING:
 _BALL_ON_FLOOR_Z = 98.0
 #: A car set this close above its rest height starts on its wheels.
 _CAR_ON_WHEELS_Z = CAR_REST_Z + 10.0
+#: A dodge counts as backward when this much of it, at least, goes that way.
+_BACKWARD_SHARE = 0.7
+_CARRY_TICKS = round(CARRY_SECONDS * TICKS_PER_SECOND)
+
+
+@dataclass
+class _Dodge:
+    """The player's car's latest dodge, from its start until the marks it can earn are past.
+
+    :ivar tick: the tick it began on.
+    :ivar forward, side: how much of it went forward (backward below zero) and sideways,
+        of a whole of one.
+    :ivar heading: the way the car faced over the floor when it began.
+    :ivar speed, ball_speed: the car's speed over the floor and the ball's speed just before.
+    :ivar lowest_nose: the lowest the nose has pointed since, as its forward axis' z.
+    :ivar in_the_air: whether the car has yet to come down from it.
+    """
+
+    tick: int
+    forward: float
+    side: float
+    heading: tuple[float, float]
+    speed: float
+    ball_speed: float
+    lowest_nose: float
+    in_the_air: bool = True
 
 
 @dataclass(frozen=True)
@@ -61,6 +91,15 @@ class Watch:
                                or scenario.ball.position[2] <= max(_BALL_ON_FLOOR_Z, BALL_REST_Z))
         self._ball_in_goal = False
         self._gates_passed = 0
+        self._tick = 0
+        self._on_wall = False
+        self._jumped_twice = False
+        self._flipped = False
+        self._dodge: _Dodge | None = None
+        self._speed = math.hypot(*start.velocity[:2])
+        self._ball_speed = 0.0 if scenario.ball is None else math.hypot(*scenario.ball.velocity)
+        self._carry_ticks = 0
+        self._carried_at: int | None = None
 
     def __call__(self, arena: SoccarArena, events: TickEvents,
                  controls: Mapping[Car, Controls], physics_ran: bool) -> ScenarioEvents:
@@ -91,11 +130,28 @@ class Watch:
     def _watch_car(self, arena: SoccarArena, events: TickEvents, marks: set[str]) -> None:
         state = arena.car(self._player)
         position = state.pos.as_tuple()
+        axes = state.rot_mat
+        self._tick += 1
+        self._watch_dodge(state, axes, marks)
+        if self._scenario.ball is not None:
+            self._watch_carry(arena, state, axes, marks)
         if self._player in events.touched:
             marks.add("touch")
             # Off its wheels before the touch: in the touch itself the wheels may be on the ball.
             if not self._on_wheels and arena.ball.pos.z > AERIAL_BALL_HEIGHT:
                 marks.add("aerial_touch")
+                if self._jumped_twice:
+                    marks.add("fast_aerial")
+            if self._on_wall:
+                marks.add("wall_touch")
+            self._watch_flick(arena, marks)
+        self._on_wall = (state.is_on_ground
+                         and axes.up.z < math.cos(math.radians(WALL_DEGREES)))
+        self._jumped_twice = not state.is_on_ground and (self._jumped_twice
+                                                         or state.has_double_jumped)
+        self._speed = math.hypot(state.vel.x, state.vel.y)
+        if self._scenario.ball is not None:
+            self._ball_speed = math.hypot(*arena.ball.vel.as_tuple())
         if state.is_on_ground:
             if not self._on_wheels and self._air_ticks >= LANDING_AIR_SECONDS * TICKS_PER_SECOND:
                 marks.add("landed")
@@ -109,3 +165,73 @@ class Watch:
             self._gates_passed += 1
             marks.add("gate")
         self._position = position
+
+    def _watch_dodge(self, state, axes, marks: set[str]) -> None:
+        """Note a dodge that began this tick, and mark what the latest one came to: a wavedash
+        or a speed flip when the car comes down from it, a half-flip while it stands turned
+        round soon enough after."""
+        flipped = state.is_flipping or state.has_flipped
+        if flipped and not self._flipped:
+            # RocketSim keeps a dodge as the torque it turns the car with, about the car's
+            # axes: about its right axis for the part that goes forward, about its forward
+            # axis, the other way round, for the part that goes sideways.
+            torque = state.flip_rel_torque
+            size = math.hypot(torque.x, torque.y) or 1.0
+            flat = math.hypot(axes.forward.x, axes.forward.y) or 1.0
+            self._dodge = _Dodge(self._tick, torque.y / size, -torque.x / size,
+                                 (axes.forward.x / flat, axes.forward.y / flat), self._speed,
+                                 self._ball_speed, axes.forward.z)
+        self._flipped = flipped
+        dodge = self._dodge
+        if dodge is None:
+            return
+        seconds = (self._tick - dodge.tick) / TICKS_PER_SECOND
+        if seconds > max(HALF_FLIP_SECONDS, SPEED_FLIP_SECONDS, WAVEDASH_SECONDS, FLICK_SECONDS):
+            self._dodge = None
+            return
+        dodge.lowest_nose = min(dodge.lowest_nose, axes.forward.z)
+        if not state.is_on_ground:
+            return
+        if dodge.in_the_air:
+            dodge.in_the_air = False
+            gained = math.hypot(state.vel.x, state.vel.y) - dodge.speed
+            if seconds <= WAVEDASH_SECONDS and gained >= WAVEDASH_SPEED_GAIN:
+                marks.add("wavedash")
+            off_ahead = math.degrees(math.atan2(abs(dodge.side), dodge.forward))
+            if (SPEED_FLIP_DEGREES[0] <= off_ahead <= SPEED_FLIP_DEGREES[1]
+                    and seconds <= SPEED_FLIP_SECONDS and dodge.lowest_nose
+                    >= -math.sin(math.radians(SPEED_FLIP_NOSE_DEGREES))):
+                marks.add("speed_flip")
+        if dodge.forward <= -_BACKWARD_SHARE and seconds <= HALF_FLIP_SECONDS:
+            flat = math.hypot(axes.forward.x, axes.forward.y) or 1.0
+            turned = (axes.forward.x * dodge.heading[0] + axes.forward.y * dodge.heading[1]) / flat
+            if turned <= math.cos(math.radians(HALF_FLIP_DEGREES)):
+                marks.add("half_flip")
+                self._dodge = None
+
+    def _watch_carry(self, arena: SoccarArena, state, axes, marks: set[str]) -> None:
+        """Count how long the ball has ridden on the car, and mark a carry when it is long
+        enough."""
+        ball, up = arena.ball.pos, axes.up
+        offset = (ball.x - state.pos.x, ball.y - state.pos.y, ball.z - state.pos.z)
+        above = offset[0] * up.x + offset[1] * up.y + offset[2] * up.z
+        beside = math.sqrt(max(sum(part * part for part in offset) - above * above, 0.0))
+        rides = (state.is_on_ground and CARRY_ABOVE[0] <= above <= CARRY_ABOVE[1]
+                 and beside < CARRY_BESIDE)
+        self._carry_ticks = self._carry_ticks + 1 if rides else 0
+        if self._carry_ticks == _CARRY_TICKS:
+            marks.add("carry")
+        if self._carry_ticks >= _CARRY_TICKS:
+            self._carried_at = self._tick
+
+    def _watch_flick(self, arena: SoccarArena, marks: set[str]) -> None:
+        """Mark a flick, on a tick the car touched the ball: in a dodge it has not come down
+        from, soon after a carry, the ball sped up enough."""
+        dodge = self._dodge
+        if dodge is None or not dodge.in_the_air or self._carried_at is None:
+            return
+        if (self._tick - self._carried_at <= FLICK_SECONDS * TICKS_PER_SECOND
+                and math.hypot(*arena.ball.vel.as_tuple()) - dodge.ball_speed
+                >= FLICK_SPEED_GAIN):
+            marks.add("flick")
+            self._carried_at = None

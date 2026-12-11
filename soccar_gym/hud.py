@@ -36,7 +36,10 @@ PASSED, FAILED = (80, 220, 110), (240, 70, 60)
 #: How an attempt's display says why it ended, by the mark that ended it.
 REASONS = {"goal": "Goal", "conceded": "Goal conceded", "touch": "Touched the ball",
            "aerial_touch": "Touched the ball in the air", "ball_landed": "The ball landed",
-           "landed": "Landed", "gates": "Through every ring", "time": "Out of time"}
+           "landed": "Landed", "gates": "Through every ring", "time": "Out of time",
+           "wall_touch": "Touched the ball from the wall", "fast_aerial": "Fast aerial",
+           "carry": "Carried the ball", "flick": "Flick", "wavedash": "Wavedash",
+           "half_flip": "Half-flip", "speed_flip": "Speed flip"}
 #: The boost ring runs clockwise from the bottom left (225 degrees) over the top to the bottom
 #: right, as Rocket League's does.
 _BOOST_START, _BOOST_SWEEP = 225.0, 270.0
