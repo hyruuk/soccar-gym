@@ -1,0 +1,495 @@
+"""The host of RLBot's bots: a match as RLBot's messages tell it, and bots written on RLBot's
+own Python interface playing through the host, each a program of its own."""
+
+import itertools
+import json
+import math
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import RocketSim as rs
+
+from soccar_gym.bots.rlbot import controls_from
+from soccar_gym.controls import NO_CONTROLS, Controls
+from soccar_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, RESPAWN_TICKS,
+                              TICKS_PER_SECOND, Car, CarBody, Team, match_car_bodies,
+                              match_cars)
+from soccar_gym.simulation import MatchSimulation, pad_spots
+
+# RLBot's messages are built for Linux x86_64 and for Windows only, and the fixture bot is
+# written on RLBot's Python interface, which needs them: elsewhere there is nothing to test.
+flat = pytest.importorskip("rlbot_flatbuffers")
+pytest.importorskip("rlbot")
+
+import rlbot_fixture_bot as fixture_bot  # noqa: E402
+from soccar_gym.bots.rlbot_host import BotFailure, RLBotHost  # noqa: E402
+from soccar_gym.bots.rlbot_packets import HostedBot, MatchMessages  # noqa: E402
+
+BLUE, ORANGE = Car(Team.BLUE, 1), Car(Team.ORANGE, 1)
+BLUE2, ORANGE2 = Car(Team.BLUE, 2), Car(Team.ORANGE, 2)
+TICKS_PER_STEP = 2
+COUNTDOWN_STEPS = COUNTDOWN_TICKS // TICKS_PER_STEP
+GOAL_PAUSE_STEPS = GOAL_PAUSE_TICKS // TICKS_PER_STEP
+FIXTURE = HostedBot("test/fixture", "Fixture")
+FIXTURE_FILE = Path(fixture_bot.__file__)
+
+
+class _Watcher:
+    """A driver that does nothing but keep the views it is asked with."""
+
+    def __init__(self) -> None:
+        self.views = []
+
+    def controls(self, view):
+        self.views.append(view)
+        return NO_CONTROLS
+
+
+def _simulation(team_size=1, client_cars=(BLUE,), seed=3):
+    return MatchSimulation(team_size, 300 * TICKS_PER_SECOND, TICKS_PER_STEP, client_cars,
+                           np.random.default_rng(seed))
+
+
+def _watched_match(bots=None):
+    """A 1v1 whose orange car stays put, the messages of that match, and a function that
+    plays steps with blue's controls and returns the packet of each step's start."""
+    simulation = _simulation()
+    watcher = simulation._drivers[ORANGE] = _Watcher()
+    messages = MatchMessages(simulation.cars, simulation.car_bodies, pad_spots(),
+                             {ORANGE: FIXTURE} if bots is None else bots)
+
+    def play(steps, controls=NO_CONTROLS):
+        packets = []
+        for _ in range(steps):
+            simulation.step({BLUE: controls})
+            packets.append(messages.game_packet(watcher.views[-1]))
+        return packets
+
+    return simulation, messages, watcher, play
+
+
+def _shoot_into_oranges_goal(simulation):
+    simulation._arena._arena.ball.set_state(rs.BallState(pos=rs.Vec(0, 5000, 300),
+                                                         vel=rs.Vec(0, 3000, 0)))
+
+
+# --- The match as RLBot's messages tell it ---
+
+def test_every_car_is_a_custom_bot_with_its_own_id_and_a_program_is_told_its_cars_by_them():
+    hive = HostedBot("author/hive", "Hive", hivemind=True)
+    messages = MatchMessages(match_cars(2), match_car_bodies(2), pad_spots(),
+                             {BLUE2: HostedBot("author/solo", "Solo"), ORANGE: hive,
+                              ORANGE2: hive})
+    players = messages.match_configuration().player_configurations
+    assert all(isinstance(player.variety, flat.CustomBot) for player in players)
+    assert [player.team for player in players] == [0, 0, 1, 1]
+    assert [player.variety.name for player in players] == ["blue1", "Solo", "Hive", "Hive (2)"]
+    assert [player.variety.agent_id for player in players] == [
+        "soccar-gym/blue1", "author/solo", "author/hive", "author/hive"]
+    assert [player.variety.hivemind for player in players] == [False, False, True, True]
+    ids = [player.player_id for player in players]
+    assert len(set(ids)) == 4 and 0 not in ids
+    told = messages.controllable_team_info([ORANGE, ORANGE2])
+    assert told.team == 1
+    assert [(car.index, car.identifier) for car in told.controllables] == [(2, ids[2]),
+                                                                          (3, ids[3])]
+    assert all(players[car.index].team == told.team for car in told.controllables)
+    with pytest.raises(ValueError, match="cars of this match"):
+        MatchMessages(match_cars(1), match_car_bodies(1), pad_spots(), {BLUE2: FIXTURE})
+
+
+def test_the_configuration_lets_no_program_set_the_games_state_or_draw_on_it():
+    config = _watched_match()[1].match_configuration()
+    assert config.enable_state_setting is False
+    assert config.enable_rendering == flat.DebugRendering.AlwaysOff
+    assert config.game_mode == flat.GameMode.Soccar and config.mutators is not None
+
+
+def test_the_field_has_two_goals_and_its_pads_go_by_y_then_x():
+    field = _watched_match()[1].field_info()
+    spots = [(pad.location.y, pad.location.x) for pad in field.boost_pads]
+    assert len(spots) == 34 and spots == sorted(spots)
+    assert sum(pad.is_full_boost for pad in field.boost_pads) == 6
+    blue, orange = field.goals
+    assert (blue.team_num, blue.location.y, blue.direction.y) == (0, -5120, 1)
+    assert (orange.team_num, orange.location.y, orange.direction.y) == (1, 5120, -1)
+
+
+def test_a_taken_pads_timer_is_the_seconds_since_its_pickup():
+    simulation, messages, _, play = _watched_match()
+    spots = pad_spots()
+    big = next(pad for pad, (_, is_big) in enumerate(spots) if is_big)
+    small = next(pad for pad, (_, is_big) in enumerate(spots) if not is_big)
+    simulation._arena._pads[big].set_state(rs.BoostPadState(is_active=False, cooldown=7.5))
+    simulation._arena._pads[small].set_state(rs.BoostPadState(is_active=False, cooldown=3.0))
+    states = dict(zip([(pad.location.x, pad.location.y)
+                       for pad in messages.field_info().boost_pads],
+                      play(1)[0].boost_pads, strict=True))
+    taken = {spots[big][0][:2]: 10 - 7.5, spots[small][0][:2]: 4 - 3.0}
+    for spot, state in states.items():
+        if spot in taken:
+            assert not state.is_active and state.timer == pytest.approx(taken[spot])
+        else:
+            assert state.is_active and state.timer == 0
+
+
+def test_the_players_are_the_matchs_cars_in_its_order_each_with_its_bodys_hitbox():
+    simulation = _simulation(team_size=2, client_cars=(BLUE,))
+    watcher = _Watcher()
+    simulation._drivers = dict.fromkeys(simulation._drivers, watcher)
+    messages = MatchMessages(simulation.cars, simulation.car_bodies, pad_spots(),
+                             {ORANGE: FIXTURE})
+    simulation.step({BLUE: NO_CONTROLS})
+    packet = messages.game_packet(watcher.views[0])
+    assert [(player.name, player.team) for player in packet.players] == [
+        ("blue1", 0), ("blue2", 0), ("Fixture", 1), ("orange2", 1)]
+    assert [player.player_id for player in packet.players] == list(messages.player_ids)
+    assert all(player.is_bot and player.boost == pytest.approx(100 / 3)
+               for player in packet.players)
+    assert packet.players[0].physics.location.y < 0 < packet.players[2].physics.location.y
+    for player, car in zip(packet.players, simulation.cars, strict=True):
+        hitbox = rs.CarConfig(getattr(rs.CarConfig, simulation.car_bodies[car].name)).hitbox_size
+        assert (player.hitbox.length, player.hitbox.width,
+                player.hitbox.height) == pytest.approx(hitbox.as_tuple())
+    assert simulation.car_bodies[BLUE] is not simulation.car_bodies[ORANGE]
+    assert CarBody.OCTANE in simulation.car_bodies.values()
+
+
+def test_a_goal_takes_the_ball_away_until_the_countdown_and_the_clock_never_goes_back():
+    simulation, _, _, play = _watched_match()
+    packets = play(COUNTDOWN_STEPS + 1)
+    _shoot_into_oranges_goal(simulation)
+    packets += play(GOAL_PAUSE_STEPS + COUNTDOWN_STEPS + 20)
+    phases = [packet.match_info.match_phase for packet in packets]
+    assert [phase for phase, _ in itertools.groupby(phases)] == [
+        flat.MatchPhase.Countdown, flat.MatchPhase.Kickoff, flat.MatchPhase.GoalScored,
+        flat.MatchPhase.Countdown, flat.MatchPhase.Kickoff]
+    for packet in packets:
+        after_a_goal = packet.match_info.match_phase == flat.MatchPhase.GoalScored
+        assert len(packet.balls) == (0 if after_a_goal else 1)
+        assert [team.team_index for team in packet.teams] == [0, 1]
+    frames = [packet.match_info.frame_num for packet in packets]
+    assert frames == list(range(0, TICKS_PER_STEP * len(packets), TICKS_PER_STEP))
+    assert [packet.match_info.seconds_elapsed for packet in packets] == pytest.approx(
+        [frame / TICKS_PER_SECOND for frame in frames])
+    assert [team.score for team in packets[0].teams] == [0, 0]
+    assert [team.score for team in packets[-1].teams] == [1, 0]
+    ball = packets[-1].balls[0]
+    assert ball.physics.location.z == pytest.approx(93.15) and ball.shape.diameter == 182.5
+    info = packets[-1].match_info
+    assert info.game_time_remaining == pytest.approx(300, abs=0.2) and not info.is_overtime
+    assert (info.world_gravity_z, info.game_speed) == (-650, 1)
+
+
+def test_only_a_demolished_car_has_a_demolished_timeout():
+    simulation, _, _, play = _watched_match()
+    packets = play(COUNTDOWN_STEPS + 1)
+    assert all(player.demolished_timeout == -1
+               for packet in packets for player in packet.players)
+    simulation._arena._rocketsim_cars[ORANGE].demolish()
+    packets = play(RESPAWN_TICKS // TICKS_PER_STEP + 2)[1:]
+    timeouts = [packet.players[1].demolished_timeout for packet in packets]
+    assert timeouts[0] == pytest.approx(RESPAWN_TICKS / TICKS_PER_SECOND, abs=0.03)
+    assert all(later < earlier for earlier, later in zip(timeouts, timeouts[1:-1]))
+    assert timeouts[-2] > 0 and timeouts[-1] == -1
+    assert all(packet.players[0].demolished_timeout == -1 for packet in packets)
+
+
+def test_a_cars_latest_touch_stays_with_it_through_a_kickoff():
+    simulation, _, _, play = _watched_match()
+    packets = play(COUNTDOWN_STEPS + 1)
+    assert all(player.latest_touch is None for packet in packets for player in packet.players)
+    car = simulation._arena._rocketsim_cars[BLUE]
+    state = car.get_state()
+    state.pos, state.vel = rs.Vec(0, -400, 17), rs.Vec(0, 1400, 0)
+    state.rot_mat = rs.Angle(math.pi / 2, 0, 0).as_rot_mat()
+    car.set_state(state)
+    packets = play(30, Controls(throttle=1.0))
+    first = next(packet for packet in packets if packet.players[0].latest_touch is not None)
+    touch = first.players[0].latest_touch
+    now = first.match_info.seconds_elapsed
+    assert now - TICKS_PER_STEP / TICKS_PER_SECOND < touch.game_seconds <= now
+    assert math.dist((touch.location.x, touch.location.y, touch.location.z),
+                     (0, 0, 93.15)) == pytest.approx(91.25, abs=0.01)
+    assert math.hypot(touch.normal.x, touch.normal.y, touch.normal.z) == pytest.approx(1)
+    assert touch.normal.y > 0.5 and touch.ball_index == 0
+    assert first.players[1].latest_touch is None
+    last = packets[-1].players[0].latest_touch         # The car pushed the ball on.
+    assert last.game_seconds >= touch.game_seconds
+    _shoot_into_oranges_goal(simulation)
+    after = play(GOAL_PAUSE_STEPS + COUNTDOWN_STEPS + 20)[-1]
+    assert after.match_info.match_phase == flat.MatchPhase.Kickoff
+    assert not simulation._arena.car(BLUE).ball_hit_info.is_valid   # RocketSim forgot it.
+    kept = after.players[0].latest_touch
+    assert (kept.game_seconds, kept.location.y) == (last.game_seconds, last.location.y)
+    assert after.players[1].latest_touch is None
+
+
+def test_a_jump_and_a_dodge_are_told_as_rlbot_tells_them():
+    _, _, _, play = _watched_match()
+    resting = play(COUNTDOWN_STEPS + 1)[-1].players[0]
+    assert resting.air_state == flat.AirState.OnGround and resting.dodge_timeout == -1
+    assert not (resting.has_jumped or resting.has_double_jumped or resting.has_dodged)
+    jump = [packet.players[0] for packet in play(3, Controls(jump=True)) + play(7)]
+    assert flat.AirState.Jumping in [player.air_state for player in jump]
+    assert jump[-1].air_state == flat.AirState.InAir and jump[-1].has_jumped
+    assert 1.0 < jump[-1].dodge_timeout < 1.25 and not jump[-1].has_dodged
+    dodge = [packet.players[0] for packet in play(2, Controls(jump=True, pitch=-1.0)) + play(8)]
+    assert dodge[-1].air_state == flat.AirState.Dodging and dodge[-1].has_dodged
+    assert dodge[-1].dodge_timeout == -1
+    assert (dodge[-1].dodge_dir.x, dodge[-1].dodge_dir.y) == pytest.approx((1, 0))
+    assert 0 < dodge[-2].dodge_elapsed < dodge[-1].dodge_elapsed < 0.2
+    landed = play(150)[-1].players[0]
+    assert landed.air_state == flat.AirState.OnGround and landed.dodge_elapsed == 0
+    assert not (landed.has_jumped or landed.has_dodged) and landed.dodge_timeout == -1
+
+
+def test_a_second_jump_is_a_double_jump_for_thirteen_ticks():
+    _, _, _, play = _watched_match()
+    play(COUNTDOWN_STEPS + 1)
+    play(3, Controls(jump=True))
+    play(7)
+    states = [packet.players[0] for packet in play(2, Controls(jump=True)) + play(20)]
+    air_states = [player.air_state for player in states if player.has_double_jumped]
+    assert len(air_states) > 10 and not states[-1].has_dodged
+    assert air_states == ([flat.AirState.DoubleJumping] * 7
+                          + [flat.AirState.InAir] * (len(air_states) - 7))
+    assert all(player.dodge_timeout == -1 for player in states if player.has_double_jumped)
+
+
+def test_the_balls_path_is_six_seconds_a_tick_apart_from_the_packets_moment():
+    simulation, messages, watcher, play = _watched_match()
+    simulation._arena._arena.ball.set_state(rs.BallState(pos=rs.Vec(0, 0, 800),
+                                                         vel=rs.Vec(300, 900, 0)))
+    packet = play(5)[-1]
+    slices = messages.ball_prediction(watcher.views[-1]).slices
+    assert len(slices) == 720
+    assert slices[0].game_seconds == pytest.approx(packet.match_info.seconds_elapsed)
+    assert slices[-1].game_seconds - slices[0].game_seconds == pytest.approx(719 / 120)
+    first, second = slices[0].physics, slices[1].physics
+    assert (first.location.x, first.location.y, first.location.z) == (0, 0, 800)
+    assert (second.location.x, second.location.y) == pytest.approx((300 / 120, 900 / 120),
+                                                                    abs=0.01)
+    assert second.velocity.z < 0 and slices[-1].physics.location.z < 200
+    play(COUNTDOWN_STEPS)
+    _shoot_into_oranges_goal(simulation)
+    play(30)
+    assert messages.ball_prediction(watcher.views[-1]) is None
+
+
+# --- Programs playing through the host ---
+
+@pytest.fixture
+def start_bot(tmp_path):
+    """Start the fixture bot as a program of its own, for a host: ``start(host, **environment)``
+    returns its process and the file it reports to. Whatever still runs is stopped after."""
+    started = []
+
+    def start(host, agent_id=FIXTURE.agent_id, **environment):
+        report = tmp_path / f"report{len(started)}.json"
+        log = open(tmp_path / f"bot{len(started)}.log", "w", encoding="utf-8")
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(FIXTURE_FILE)], stdout=log, stderr=subprocess.STDOUT,
+            env={**os.environ, "RLBOT_SERVER_PORT": str(host.port), "RLBOT_AGENT_ID": agent_id,
+                 "FIXTURE_REPORT": str(report), **environment})
+        started.append((process, log))
+        return process, report
+
+    yield start
+    for process, log in started:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        log.close()
+
+
+def _host(simulation, bots=None, **waits):
+    waits = {"connect_seconds": 20.0, "answer_seconds": 5.0, **waits}
+    return RLBotHost(simulation.cars, simulation.car_bodies, pad_spots(),
+                     {ORANGE: FIXTURE} if bots is None else bots, **waits)
+
+
+def _obeyed(frame):
+    """The controls a car takes from the fixture bot's answer to the packet of ``frame``."""
+    return controls_from(fixture_bot.controls_at(frame))
+
+
+def test_a_bot_on_rlbots_python_interface_is_told_the_match_and_drives_its_car(start_bot):
+    simulation = _simulation()
+    with _host(simulation) as host:
+        process, report = start_bot(host)
+        host.connect()
+        told = json.loads(report.read_text())
+        assert told["initialized"] and (told["index"], told["team"]) == (1, 1)
+        assert told["name"] == "Fixture" and (told["pads"], told["goals"]) == (34, 2)
+        assert told["players"] == [["blue1", "soccar-gym/blue1", 0, 1],
+                                   ["Fixture", "test/fixture", 1, told["player_id"]]]
+        assert told["state_setting"] is False and told["rendering"].endswith("AlwaysOff")
+        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        for step in range(600):
+            simulation.step({BLUE: NO_CONTROLS})
+            obeyed = NO_CONTROLS if step < COUNTDOWN_STEPS else _obeyed(step * TICKS_PER_STEP)
+            assert simulation.snapshot().car(ORANGE).controls == obeyed
+        assert (host.packets, host.answers, host.strays) == (600, {ORANGE: 600}, 0)
+    assert process.wait(10) == 0
+    seen = json.loads(report.read_text())
+    assert seen["packets"] == 600 and not seen["frames_went_back"]
+    assert seen["phases"] == ["MatchPhase.Countdown", "MatchPhase.Kickoff"]
+    assert seen["longest_path"] == 720 and seen["paths_starting_at_the_packet"] == 600
+
+
+def test_the_balls_path_goes_only_to_a_program_that_asked_for_it(start_bot):
+    simulation = _simulation()
+    with _host(simulation) as host:
+        process, report = start_bot(host, FIXTURE_PREDICTIONS="0")
+        host.connect()
+        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        for _ in range(30):
+            simulation.step({BLUE: NO_CONTROLS})
+    assert process.wait(10) == 0
+    seen = json.loads(report.read_text())
+    assert seen["packets"] == 30 and seen["longest_path"] == 0
+
+
+def test_a_match_a_program_asks_the_server_to_start_changes_nothing(start_bot):
+    simulation = _simulation()
+    steps = COUNTDOWN_STEPS + 80
+    with _host(simulation) as host:
+        process, report = start_bot(host, FIXTURE_MODE="configures:400",
+                                    FIXTURE_PREDICTIONS="0")
+        host.connect()
+        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        for step in range(steps):
+            simulation.step({BLUE: NO_CONTROLS})
+            if step >= COUNTDOWN_STEPS:
+                assert simulation.snapshot().car(ORANGE).controls == _obeyed(
+                    step * TICKS_PER_STEP)
+        assert (host.packets, host.answers, host.strays) == (steps, {ORANGE: steps}, 0)
+    assert process.wait(10) == 0
+    seen = json.loads(report.read_text())
+    assert (seen["packets"], seen["player_counts"]) == (steps, [2])
+
+
+def test_a_second_answer_to_a_packet_is_no_packets_answer(start_bot):
+    """The protocol does not say which packet an answer is to. One that comes when no packet
+    waits for it is set aside, and the next packet's answer is its own."""
+    simulation = _simulation()
+    steps = COUNTDOWN_STEPS + 80
+    with _host(simulation) as host:
+        start_bot(host, FIXTURE_MODE="twice:400", FIXTURE_PREDICTIONS="0")
+        host.connect()
+        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        for step in range(steps):
+            simulation.step({BLUE: NO_CONTROLS})
+            if step * TICKS_PER_STEP == 400 and not host.strays:
+                assert host._selector.select(5)         # The second answer has come.
+            if step >= COUNTDOWN_STEPS:
+                assert simulation.snapshot().car(ORANGE).controls == _obeyed(
+                    step * TICKS_PER_STEP)
+        assert (host.packets, host.answers, host.strays) == (steps, {ORANGE: steps}, 1)
+
+
+def test_two_programs_of_one_bot_drive_a_car_each(start_bot):
+    simulation = _simulation(client_cars=())
+    with _host(simulation, {BLUE: FIXTURE, ORANGE: FIXTURE}) as host:
+        reports = [start_bot(host, FIXTURE_PREDICTIONS="0")[1] for _ in range(2)]
+        host.connect()
+        told = [json.loads(report.read_text()) for report in reports]
+        assert sorted((bot["index"], bot["team"], bot["name"]) for bot in told) == [
+            (0, 0, "Fixture"), (1, 1, "Fixture (2)")]
+        simulation._drivers = {car: host.driver(car) for car in simulation.cars}
+        for step in range(COUNTDOWN_STEPS + 20):
+            simulation.step({})
+        obeyed = _obeyed((COUNTDOWN_STEPS + 19) * TICKS_PER_STEP)
+        assert [car.controls for car in simulation.snapshot().cars] == [obeyed, obeyed]
+        assert host.answers == dict.fromkeys([BLUE, ORANGE], COUNTDOWN_STEPS + 20)
+
+
+def test_a_hivemind_is_one_program_for_its_teams_cars(start_bot):
+    hive = HostedBot("test/hive", "Hive", hivemind=True)
+    simulation = _simulation(team_size=2, client_cars=(BLUE, BLUE2))
+    with _host(simulation, {ORANGE: hive, ORANGE2: hive}) as host:
+        _, report = start_bot(host, agent_id="test/hive", FIXTURE_HIVEMIND="1",
+                              FIXTURE_PREDICTIONS="0")
+        host.connect()
+        told = json.loads(report.read_text())
+        assert (told["indices"], told["team"]) == ([2, 3], 1)
+        assert told["names"] == ["Hive", "Hive (2)"]
+        simulation._drivers = {car: host.driver(car) for car in (ORANGE, ORANGE2)}
+        for step in range(COUNTDOWN_STEPS + 20):
+            simulation.step({BLUE: NO_CONTROLS, BLUE2: NO_CONTROLS})
+        frame = (COUNTDOWN_STEPS + 19) * TICKS_PER_STEP
+        snapshot = simulation.snapshot()
+        assert snapshot.car(ORANGE).controls == _obeyed(frame + 2)
+        assert snapshot.car(ORANGE2).controls == _obeyed(frame + 3)
+        assert host.answers == dict.fromkeys([ORANGE, ORANGE2], COUNTDOWN_STEPS + 20)
+        assert host.strays == 0
+
+
+def test_a_connection_that_is_no_expected_program_is_closed(start_bot):
+    simulation = _simulation()
+    with _host(simulation) as host:
+        with socket.create_connection(("127.0.0.1", host.port)) as stranger, \
+                socket.create_connection(("127.0.0.1", host.port)) as babbler:
+            settings = flat.InterfacePacket(flat.ConnectionSettings("someone/else")).pack()
+            stranger.sendall(len(settings).to_bytes(2, "big") + settings)
+            babbler.sendall(b"\x00\x04what")
+            start_bot(host, FIXTURE_PREDICTIONS="0")
+            host.connect()
+            for connection in (stranger, babbler):
+                connection.settimeout(5)
+                assert connection.recv(1) == b""
+        with pytest.raises(OSError):                    # No program can connect any more.
+            socket.create_connection(("127.0.0.1", host.port), timeout=5)
+        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.step({BLUE: NO_CONTROLS})
+        assert host.answers == {ORANGE: 1}
+
+
+def test_a_program_that_has_not_come_is_a_failure_that_names_it_and_can_still_come(start_bot):
+    simulation = _simulation()
+    with _host(simulation, connect_seconds=0.2) as host:
+        with pytest.raises(ValueError, match="not connected"):
+            host.controls(None)
+        with pytest.raises(BotFailure, match=r"test/fixture \(orange1\): never connected"):
+            host.connect()
+        start_bot(host, FIXTURE_PREDICTIONS="0")
+
+        def connects():
+            try:
+                host.connect()
+            except BotFailure:
+                return False
+            return True
+
+        assert any(connects() for _ in range(100))      # 20 s at the most.
+        with pytest.raises(ValueError, match="connected already"):
+            host.connect()
+        simulation._drivers[ORANGE] = host.driver(ORANGE)
+        simulation.step({BLUE: NO_CONTROLS})
+        assert host.answers == {ORANGE: 1}
+    with pytest.raises(ValueError, match="at least one hosted car"):
+        _host(simulation, {})
+    with pytest.raises(ValueError, match="no hosted program drives"):
+        _host(simulation).driver(BLUE)
+
+
+def test_a_program_that_leaves_or_stops_answering_is_a_failure(start_bot):
+    for mode, waits, failure in (("leaves:40", {}, "closed its connection"),
+                                 ("silent:40", {"answer_seconds": 1.0},
+                                  r"no answer in 1 s to the packet of tick 40 from "
+                                  r"test/fixture \(orange1\)")):
+        simulation = _simulation()
+        with _host(simulation, **waits) as host:
+            start_bot(host, FIXTURE_MODE=mode, FIXTURE_PREDICTIONS="0")
+            host.connect()
+            simulation._drivers[ORANGE] = host.driver(ORANGE)
+            for _ in range(20):
+                simulation.step({BLUE: NO_CONTROLS})
+            with pytest.raises(BotFailure, match=failure):
+                simulation.step({BLUE: NO_CONTROLS})

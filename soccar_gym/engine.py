@@ -139,6 +139,11 @@ class SoccarArena:
         """The ball's state."""
         return self._arena.ball.get_state()
 
+    @property
+    def tick_count(self) -> int:
+        """The ticks the arena has stepped, which RocketSim dates a car's latest ball hit by."""
+        return self._arena.tick_count
+
     def car(self, car: Car) -> RocketSim.CarState:
         """``car``'s state."""
         return self._rocketsim_cars[car].get_state()

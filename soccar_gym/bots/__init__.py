@@ -42,6 +42,8 @@ class BotView:
     :ivar ticks_per_second, ticks_per_step: the match's tick rates.
     :ivar predict_ball: the ball's coming states, ``predict_ball(count, ticks_apart)``, with
         nothing but the arena in its way.
+    :ivar physics_tick: the ticks physics has run for, which a countdown holds still; RocketSim
+        dates a car's latest ball hit by it (``CarState.ball_hit_info``).
     """
 
     cars: tuple[Car, ...]
@@ -56,6 +58,7 @@ class BotView:
     ticks_per_second: int
     ticks_per_step: int
     predict_ball: Callable[[int, int], list]
+    physics_tick: int
 
     @property
     def seconds(self) -> float:

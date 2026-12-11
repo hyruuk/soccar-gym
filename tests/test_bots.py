@@ -2,6 +2,8 @@
 the wheel."""
 
 import math
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -163,3 +165,25 @@ def test_the_env_names_its_bots_and_refuses_ones_it_does_not_have():
         SoccarEnv(bots={"blue1": "beast"})
     with pytest.raises(ValueError, match="not one of"):
         SoccarEnv(bots={"orange1": "nexto"})
+
+
+_WITHOUT_RLBOTS_MESSAGES = """
+import sys
+sys.modules["rlbot_flatbuffers"] = None
+import numpy as np
+from soccar_gym.env import SoccarEnv
+env = SoccarEnv(bots={"orange1": "beast"})
+env.reset(seed=1)
+env.step(np.zeros(env.action_space.shape, np.int8))
+try:
+    import soccar_gym.bots.rlbot_host
+except ImportError as error:
+    print(error)
+"""
+
+
+def test_a_match_needs_none_of_rlbots_packages_and_the_host_says_which_it_needs():
+    result = subprocess.run([sys.executable, "-c", _WITHOUT_RLBOTS_MESSAGES],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "install soccar-gym[rlbot]" in result.stdout
