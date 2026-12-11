@@ -18,8 +18,10 @@ from .boost_pads import BOOST_PADS
 from .bots import DEFAULT_BOT
 from .bots.registry import BotDescription, resolve
 from .camera import CameraSettings
-from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, ControllerSettings, InputMode, Pad,
-                       buttons_from_action, controls_from_pad, pad_from_analog, pad_from_buttons)
+from .bots.recorded import RecordedDriver
+from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Controls, ControllerSettings,
+                       InputMode, Pad, buttons_from_action, controls_from_pad, pad_from_analog,
+                       pad_from_buttons)
 from .lan.client import ClientStatus, LanClient
 from .lan.protocol import TICKS_PER_STEP, ProtocolError, RoomStatus, ServerFrame, Setup
 from .match import (TEAMS, TICKS_PER_SECOND, Car, CarBody, Phase, Team, match_car_bodies,
@@ -37,13 +39,16 @@ PLAYER = Car(Team.BLUE, 1)
 #: The values in an observation: the ball's, each car's, each boost pad's and the match's.
 BALL_VALUES, CAR_VALUES, BOOST_PAD_COUNT, MATCH_VALUES = 9, 20, 34, 4
 
+#: A car's controls, in the order of a sample's ``input_*`` and ``returned_*`` fields.
+_CONTROL_NAMES = ("throttle", "steer", "pitch", "yaw", "roll", "jump", "boost", "handbrake")
 _MATCH_SAMPLE_FIELDS = ("phase", "seconds_left", "overtime", "overtime_seconds", "blue_score",
                         "orange_score", "goal", "ball_cam", "ball_x", "ball_y", "ball_z",
                         "ball_vx", "ball_vy", "ball_vz")
 _CAR_SAMPLE_FIELDS = ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll", "boost",
                       "on_ground", "supersonic", "demolished", "touch", "demolition",
                       "input_throttle", "input_steer", "input_pitch", "input_yaw", "input_roll",
-                      "input_jump", "input_boost", "input_handbrake")
+                      "input_jump", "input_boost", "input_handbrake",
+                      *(f"returned_{name}" for name in _CONTROL_NAMES))
 #: What :meth:`SoccarEnv.sample` adds in a LAN match: the client's status and the room's, the
 #: number of the server frame shown, and the delay of the player's controls, in frames.
 LAN_SAMPLE_FIELDS = ("client", "room", "server_frame", "input_delay")
@@ -120,6 +125,10 @@ class SoccarEnv(gymnasium.Env):
     same seed and the same actions give the same 1v1. A 2v2 or a 3v3 does not always replay:
     RocketSim steps its cars in the order it holds them in memory, which differs from one
     process to the next, and the match can go another way from the first time cars touch.
+    That holds while every bot is deterministic, as this package's are. A hosted bot is not
+    taken to be: a match with one replays from its seed, its actions and the controls its
+    bots returned, which each step's sample holds (:meth:`replay_bots_from`).
+    ``provenance()["replay"]`` says which of the two a match needs.
 
     **LAN play**: given a ``server``, the env is instead one player's seat, ``seat``, in a match
     that a match server plays for the players on a local network (:mod:`soccar_gym.lan`), with
@@ -254,6 +263,7 @@ class SoccarEnv(gymnasium.Env):
         self._snapshot: Snapshot | None = None
         self._is_reset = self._is_over = False
         self._replay: deque[bytes] | None = None
+        self._recorded_bots: dict[Car, list[Controls]] | None = None
         self._shown: ServerFrame | None = None
         self._client_status = ClientStatus.JOINING
         self._camera_settings = _settings(CameraSettings, camera, "camera")
@@ -276,9 +286,13 @@ class SoccarEnv(gymnasium.Env):
         from .simulation import MatchSimulation
         if self._simulation is not None:
             self._simulation.close()
+        recorded = self._recorded_bots
         self._simulation = MatchSimulation(self._team_size, self._match_ticks,
                                            self._ticks_per_step, (PLAYER,), self.np_random,
-                                           self._car_bodies, self._bots)
+                                           self._car_bodies, self._bots if recorded is None
+                                           else None)
+        for car, controls in (recorded or {}).items():
+            self._simulation.set_driver(car, self._bots[car].spec, RecordedDriver(controls))
         self._snapshot = self._simulation.snapshot()
         self._view.start(self._snapshot)
         return self._observation(), self._info()
@@ -315,8 +329,11 @@ class SoccarEnv(gymnasium.Env):
     def sample(self) -> dict[str, Any]:
         """The state to log for analysis, after the latest ``reset`` or ``step``: each of
         :attr:`sample_fields`, with what happened during that step (``goal``, the scoring
-        team's name or ""; each car's ``touch`` and ``demolition``) and the controls each car
-        obeyed (``input_*``); in a LAN match, before its first frame has come, None for each."""
+        team's name or ""; each car's ``touch`` and ``demolition``), the controls each car
+        obeyed on the step's last tick (``input_*``) and the controls its bot or its player
+        gave for the step (``returned_*``, which a match replays from; None in a LAN match,
+        whose server keeps them); in a LAN match, before its first frame has come, None for
+        each."""
         if not self._is_reset:
             raise ValueError("call reset before sample")
         values = self._snapshot_values()
@@ -336,6 +353,28 @@ class SoccarEnv(gymnasium.Env):
             raise ValueError("a match played on this computer replays from its seed and actions")
         self._replay = deque(bytes(record) for record in records)
 
+    def replay_bots_from(self, samples: Sequence[Mapping[str, Any]]) -> None:
+        """From the next ``reset`` on, give every bot's car the controls its bot returned in a
+        match that was played, in place of a bot: with that match's seed and actions, the
+        match is played again, exactly in 1v1, and no bot's program is started.
+
+        :param samples: the sample of each step of that match, in order, without the one
+            its ``reset`` gave.
+        :raises ValueError: the match is a LAN match, or a sample lacks a bot's car's
+            returned controls.
+        """
+        if self._lan is not None:
+            raise ValueError("a LAN match replays from its server's log, or from a player's "
+                             "records (replay_from)")
+        try:
+            self._recorded_bots = {
+                car: [Controls(*(sample[f"{car.name}_returned_{name}"]
+                                 for name in _CONTROL_NAMES)) for sample in samples]
+                for car in self._bots}
+        except KeyError as error:
+            raise ValueError(f"a sample has no {error.args[0]}: bots' cars replay from the "
+                             f"controls their bots returned") from error
+
     def _snapshot_values(self) -> list[Any]:
         """The values :func:`sample_fields` names, from the latest snapshot."""
         if self._snapshot is None:
@@ -350,11 +389,14 @@ class SoccarEnv(gymnasium.Env):
         ]
         for car in snapshot.cars:
             controls = car.controls
+            returned = (dataclasses.astuple(self._simulation.returned_controls[car.car])
+                        if self._simulation is not None else (None,) * len(_CONTROL_NAMES))
             values += [*car.position.tolist(), *car.velocity.tolist(), car.yaw, car.pitch,
                        car.roll, car.boost, car.is_on_ground, car.is_supersonic,
                        car.is_demolished, car.touched_ball, car.was_demolished,
                        controls.throttle, controls.steer, controls.pitch, controls.yaw,
-                       controls.roll, controls.jump, controls.boost, controls.handbrake]
+                       controls.roll, controls.jump, controls.boost, controls.handbrake,
+                       *returned]
         return values
 
     def _lan_values(self) -> list[Any]:
@@ -368,8 +410,12 @@ class SoccarEnv(gymnasium.Env):
 
     def provenance(self) -> dict[str, Any]:
         """What a match depends on besides its seed and actions: the package versions, the
-        collision meshes' SHA-256s, the cars a team and the tick rates; in a LAN match, the
-        server, how it was found, the seats, and each match's id and seed."""
+        collision meshes' SHA-256s, the cars a team and the tick rates; each car's bot, by
+        its spec (``bots``) and in detail (``bot_details``: kind, id, version, the SHA-256
+        of a hosted bot's folder, licence, whether it is deterministic, options); what a
+        match replays from (``replay``: ``"seed and actions"``, or ``"seed, actions and
+        returned controls"`` when a bot is not deterministic); in a LAN match, the server,
+        how it was found, the seats, and each match's id and seed."""
         provenance = {
             "soccar_gym_version": importlib.metadata.version("soccar-gym"),
             "rocketsim_version": _version_of("rocketsim"),
@@ -377,6 +423,13 @@ class SoccarEnv(gymnasium.Env):
             "team_size": self._team_size,
             "car_bodies": {car.name: body.value for car, body in self._car_bodies.items()},
             "bots": {car.name: bot.spec for car, bot in self._bots.items()},
+            "bot_details": {car.name: {
+                "kind": bot.kind, "id": bot.id, "version": bot.version, "sha256": bot.sha256,
+                "licence": bot.licence, "deterministic": bot.deterministic,
+                "options": dict(bot.options)} for car, bot in self._bots.items()},
+            "replay": ("seed and actions" if all(bot.deterministic
+                                                 for bot in self._bots.values())
+                       else "seed, actions and returned controls"),
             "ticks_per_second": TICKS_PER_SECOND,
             "ticks_per_step": self._ticks_per_step,
             "gl_renderer": self._view.gl_renderer,

@@ -18,6 +18,7 @@ import RocketSim as rs
 from soccar_gym.bots.rlbot import controls_from
 from soccar_gym.controls import NO_CONTROLS, Controls
 from soccar_gym.env import SoccarEnv
+from soccar_gym.lan.match_log import snapshot_digest
 from soccar_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, RESPAWN_TICKS,
                               TICKS_PER_SECOND, Car, CarBody, Team, match_car_bodies,
                               match_cars)
@@ -699,6 +700,42 @@ def test_an_env_plays_a_hosted_bot_whose_program_lives_as_long_as_its_match(tmp_
     assert json.loads((tmp_path / "report.json").read_text())["packets"] == 45
     if os.name != "nt":
         assert _ended(process_ids)
+
+
+def test_a_match_against_a_hosted_bot_replays_from_its_samples_without_the_bot(tmp_path):
+    config = _bot_toml(tmp_path / "bot")
+    spec = f"file:{config}"
+    action = np.zeros(SoccarEnv().action_space.shape, np.int8)
+    action[[0, 7]] = 1                                  # Throttle and boost.
+
+    def played(env, steps=COUNTDOWN_STEPS + 300):
+        env.reset(seed=8)
+        digests, samples = [], []
+        for _ in range(steps):
+            env.step(action)
+            digests.append(snapshot_digest(env._snapshot))
+            samples.append(env.sample())
+        return digests, samples
+
+    env = SoccarEnv(bots={"orange1": spec})
+    provenance = env.provenance()
+    assert provenance["replay"] == "seed, actions and returned controls"
+    assert provenance["bot_details"] == {"orange1": {
+        "kind": "file", "id": str(config), "version": None,
+        "sha256": store.folder_digest(tmp_path / "bot"), "licence": "not stated",
+        "deterministic": False, "options": {}}}
+    json.dumps(provenance)
+    digests, samples = played(env)
+    env.close()
+    step = COUNTDOWN_STEPS + 20
+    assert samples[step]["orange1_returned_steer"] == _obeyed(step * TICKS_PER_STEP).steer
+    # The samples as a log's lines hold them, read back.
+    logged = [json.loads(json.dumps(sample)) for sample in samples]
+    (tmp_path / "bot" / "bot.toml").unlink()            # The bot is no longer there.
+    replaying = SoccarEnv()
+    replaying.replay_bots_from(logged)
+    replayed, replayed_samples = played(replaying)
+    assert replayed == digests and replayed_samples == samples
 
 
 def test_a_match_whose_hosted_bot_does_not_come_fails_with_what_its_program_wrote(tmp_path):

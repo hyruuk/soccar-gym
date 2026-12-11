@@ -1,5 +1,7 @@
 """The env: Gymnasium's contract, the match it plays, what it logs, and that a match replays."""
 
+import dataclasses
+import json
 import math
 import os
 import subprocess
@@ -134,6 +136,66 @@ def test_sample_logs_the_same_fields_every_step_and_the_controls_each_car_obeyed
         in_countdown = step < COUNTDOWN_TICKS // 2
         assert sample["blue1_input_throttle"] == (0 if in_countdown else 1)
         assert sample["orange1_input_throttle"] == (0 if in_countdown else 1)
+
+
+def test_a_sample_holds_the_controls_each_cars_bot_or_player_gave_for_the_step():
+    env = SoccarEnv(bots={"orange1": "beast"})
+    env.reset(seed=0)
+    assert env.sample()["orange1_returned_throttle"] == 0
+    throttle = press(Button.THROTTLE)
+    for _ in range(COUNTDOWN_TICKS // 2 + 200):
+        env.step(throttle)
+        sample = env.sample()
+        returned = env._simulation.returned_controls
+        for car in returned:
+            assert dataclasses.astuple(returned[car]) == tuple(
+                sample[f"{car.name}_returned_{name}"]
+                for name in ("throttle", "steer", "pitch", "yaw", "roll", "jump", "boost",
+                             "handbrake"))
+    # The player's throttle is given through the countdown, and obeyed after it.
+    assert sample["blue1_returned_throttle"] == sample["blue1_input_throttle"] == 1
+    env.reset(seed=0)
+    env.step(throttle)
+    assert (env.sample()["blue1_returned_throttle"], env.sample()["blue1_input_throttle"]) == (
+        1, 0)
+
+
+def test_a_match_is_played_again_from_its_seed_its_actions_and_the_controls_its_bots_returned():
+    actions = [press(Button.THROTTLE), press(Button.THROTTLE, Button.BOOST),
+               press(Button.THROTTLE, Button.STICK_LEFT)]
+
+    def played(env, steps=COUNTDOWN_TICKS // 2 + 400):
+        env.reset(seed=5)
+        observations, samples = [], []
+        for step in range(steps):
+            observations.append(env.step(actions[step // 100 % len(actions)])[0])
+            samples.append(env.sample())
+        return np.array(observations), samples
+
+    against_beast = SoccarEnv(bots={"orange1": "beast"})
+    observations, samples = played(against_beast)
+    # The chaser would play another match: the record is at orange1's wheel, not a bot.
+    replaying = SoccarEnv()
+    assert not np.array_equal(played(replaying)[0], observations)
+    replaying.replay_bots_from(samples)
+    replayed, replayed_samples = played(replaying)
+    assert np.array_equal(replayed, observations) and replayed_samples == samples
+    with pytest.raises(ValueError, match="holds the controls of 580 steps: none for step 580"):
+        replaying.step(actions[0])
+    with pytest.raises(ValueError, match="a sample has no orange1_returned_throttle"):
+        replaying.replay_bots_from([{"blue1_returned_throttle": 1.0}])
+
+
+def test_provenance_says_which_bot_drives_each_car_and_what_a_match_replays_from():
+    provenance = SoccarEnv(team_size=2, bots={"orange2": "beast"}).provenance()
+    version = provenance["soccar_gym_version"]
+    assert provenance["bots"] == {"blue2": "chaser", "orange1": "chaser", "orange2": "beast"}
+    assert provenance["bot_details"]["orange2"] == {
+        "kind": "builtin", "id": "beast", "version": version, "sha256": None,
+        "licence": "MIT", "deterministic": True, "options": {}}
+    assert list(provenance["bot_details"]) == ["blue2", "orange1", "orange2"]
+    assert provenance["replay"] == "seed and actions"
+    json.dumps(provenance)
 
 
 def test_each_car_is_logged_under_its_name():
