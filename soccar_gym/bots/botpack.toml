@@ -1,0 +1,14 @@
+# The release of RLBot's official pack of bots that soccar-gym fetches
+# (https://github.com/RLBot/botpack): one archive a platform, every bot in it prebuilt.
+# A size is in bytes. A SHA-256 is GitHub's digest of the release's file; fetching checks it.
+tag = "r-60"
+
+[archives.linux-x86_64]
+url = "https://github.com/RLBot/botpack/releases/download/r-60/botpack_x86_64-linux.tar.xz"
+size = 1049951672
+sha256 = "f7c2459b3b060e5e5736c7364d2edaac1ac2ae4753bdaaaff1c455f5b92a976d"
+
+[archives.windows-x86_64]
+url = "https://github.com/RLBot/botpack/releases/download/r-60/botpack_x86_64-windows.tar.xz"
+size = 935562248
+sha256 = "997ba7e899ce65898f3aa39ebae7b921c7b7a6814fe744de800e27c0345905b8"

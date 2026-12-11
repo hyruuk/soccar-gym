@@ -1,0 +1,232 @@
+"""The bot store: RLBot's pack fetched from an archive that is checked, and its bots listed."""
+
+import hashlib
+import io
+import os
+import tarfile
+
+import pytest
+
+from soccar_gym.bots import cli, store
+from soccar_gym.bots.store import (PACK_DEFAULT_LICENCE, PackArchive, PackRelease, StoreError,
+                                   fetch, pack_path, packed_bots, pinned_release, store_path)
+
+LINUX, WINDOWS = "linux-x86_64", "windows-x86_64"
+
+ALPHA = """
+[settings]
+name = "Alpha"
+agent_id = "ann/alpha"
+loadout_file = "loadout.toml"
+run_command = "alpha.exe"
+run_command_linux = "./alpha --fast"
+
+[details]
+developer = "Ann"
+"""
+HIVE = """
+[settings]
+name = "Hive"
+agent_id = "bo/hive"
+root_dir = "bin"
+run_command = "hive.exe"
+hivemind = true
+"""
+#: A small pack: two bots, and toml files that are not a bot's.
+PACK = {
+    "LICENSE": "The pack's licence.",
+    "Alpha/bot.toml": ALPHA,
+    "Alpha/LICENSE.txt": "Alpha's licence.",
+    "Alpha/loadout.toml": "[blue_loadout]\n",
+    "Alpha/alpha": "#!/bin/sh\n",
+    "Shared/hive/hive.bot.toml": HIVE,
+    "Shared/hive/bin/hive.exe": "MZ",
+    "Shared/robot.toml": "[settings]\nagent_id = 'not/abot'\n",
+    "Broken/bot.toml": "[settings\n",
+    "Nameless/bot.toml": "[settings]\nname = 'No agent id'\n",
+}
+
+
+def _archive(folder, files=PACK, members=()):
+    """An archive of ``files``, each a name and its text, then of ``members``; and the release
+    that pins it for Linux, to be downloaded from where it is."""
+    path = folder / "botpack_x86_64-linux.tar.xz"
+    with tarfile.open(path, "w:xz") as tar:
+        for name, text in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(text.encode())
+            member.mode = 0o755 if name == "Alpha/alpha" else 0o644
+            tar.addfile(member, io.BytesIO(text.encode()))
+        for member in members:
+            tar.addfile(member, io.BytesIO(b"x" * member.size))
+    return path, _release(path)
+
+
+def _release(path, **pinned):
+    data = path.read_bytes()
+    pin = {"url": path.as_uri(), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+           **pinned}
+    return PackRelease("r-test", {LINUX: PackArchive(**pin)})
+
+
+def _left(store_folder):
+    """What is in a store, but the folder its packs go in."""
+    return sorted(path.relative_to(store_folder).as_posix() for path in store_folder.rglob("*")
+                  if path != store_folder / "botpack")
+
+
+def _quiet(line):
+    pass
+
+
+def test_the_pinned_release_has_an_archive_for_linux_and_one_for_windows():
+    release = pinned_release()
+    assert set(release.archives) == {LINUX, WINDOWS}
+    for archive in release.archives.values():
+        assert archive.url.startswith(
+            f"https://github.com/RLBot/botpack/releases/download/{release.tag}/")
+        assert archive.size > 0 and len(archive.sha256) == 64 and int(archive.sha256, 16) > 0
+    assert release.archive(WINDOWS) is release.archives[WINDOWS]
+    with pytest.raises(StoreError, match="not built for macos-arm64: it is built for linux"):
+        release.archive("macos-arm64")
+
+
+def test_the_store_is_the_folder_the_environment_names_else_the_platforms_own(tmp_path,
+                                                                                monkeypatch):
+    assert store_path() == tmp_path / "bots"                   # The tests' own, conftest.py.
+    monkeypatch.delenv(store.STORE_VARIABLE)
+    for name in ("XDG_DATA_HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / "data"))
+    assert store_path().parts[-2:] == ("soccar-gym", "bots")
+    assert tmp_path in store_path().parents
+
+
+def test_a_downloaded_pack_is_unpacked_as_it_is_laid_out_and_only_once(tmp_path):
+    archive, release = _archive(tmp_path)
+    store_folder = tmp_path / "store"
+    lines = []
+    pack = fetch(store_folder, release, platform=LINUX, report=lines.append)
+    assert pack == pack_path(store_folder, release) == store_folder / "botpack" / "r-test"
+    assert {path.relative_to(pack).as_posix(): path.read_text()
+            for path in pack.rglob("*") if path.is_file()} == PACK
+    if os.name != "nt":
+        assert os.access(pack / "Alpha" / "alpha", os.X_OK)
+        assert not os.access(pack / "Alpha" / "bot.toml", os.X_OK)
+    assert [entry.name for entry in pack.parent.iterdir()] == ["r-test"]   # No download left.
+    assert lines[0].startswith("downloading file:") and lines[-1] == f"unpacking in {pack}"
+    (pack / "Alpha" / "alpha").unlink()
+    again = []
+    assert fetch(store_folder, release, platform=LINUX, report=again.append) == pack
+    assert again == [f"RLBot's pack r-test is already in {pack}"]
+    assert not (pack / "Alpha" / "alpha").exists()             # Nothing was fetched again.
+
+
+def test_a_pack_is_fetched_from_a_copy_of_its_archive_which_is_kept(tmp_path):
+    archive, release = _archive(tmp_path)
+    release = _release(archive, url="https://example.invalid/never-asked.tar.xz")
+    pack = fetch(tmp_path / "store", release, archive, LINUX, _quiet)
+    assert (pack / "Shared" / "hive" / "bin" / "hive.exe").read_text() == "MZ"
+    assert archive.exists() and _left(tmp_path / "store")[0] == "botpack/r-test"
+    with pytest.raises(StoreError, match="not built for windows-x86_64"):
+        fetch(tmp_path / "other", release, archive, WINDOWS, _quiet)
+
+
+@pytest.mark.parametrize("pinned", [{"sha256": "0" * 64}, {"size": 3}])
+def test_an_archive_that_is_not_the_pinned_one_is_refused_and_nothing_is_left(tmp_path, pinned):
+    archive, _ = _archive(tmp_path)
+    release = _release(archive, **pinned)
+    store_folder = tmp_path / "store"
+    for archive_file in (None, archive):
+        with pytest.raises(StoreError, match="is not the pack's pinned archive"):
+            fetch(store_folder, release, archive_file, LINUX, _quiet)
+        assert _left(store_folder) == []
+    assert archive.exists()
+
+
+def _link(name, target):
+    member = tarfile.TarInfo(name)
+    member.type, member.linkname = tarfile.SYMTYPE, target
+    return member
+
+
+def _device(name):
+    member = tarfile.TarInfo(name)
+    member.type = tarfile.CHRTYPE
+    return member
+
+
+def _file(name):
+    member = tarfile.TarInfo(name)
+    member.size = 4
+    return member
+
+
+@pytest.mark.parametrize("members", [
+    [_file("../outside.txt")],
+    [_file("Alpha/../../outside.txt")],
+    [_link("Alpha/out", "../../.."), _file("Alpha/out/outside.txt")],
+    [_link("Alpha/out", "/")],
+    [_device("Alpha/device")],
+], ids=["above", "above through a folder", "through a link", "an absolute link", "a device"])
+def test_an_archive_member_that_would_land_outside_the_pack_is_refused(tmp_path, members):
+    (tmp_path / "given").mkdir()
+    archive, release = _archive(tmp_path / "given", members=members)
+    store_folder = tmp_path / "store"
+    for archive_file in (None, archive):
+        with pytest.raises(StoreError, match="cannot be unpacked"):
+            fetch(store_folder, release, archive_file, LINUX, _quiet)
+        assert _left(store_folder) == []
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["given", "store"]
+
+
+def test_what_is_no_archive_or_cannot_be_downloaded_is_refused_and_nothing_is_left(tmp_path):
+    text = tmp_path / "botpack_x86_64-linux.tar.xz"
+    text.write_text("not an archive")
+    store_folder = tmp_path / "store"
+    with pytest.raises(StoreError, match="cannot be unpacked"):
+        fetch(store_folder, _release(text), platform=LINUX, report=_quiet)
+    missing = PackRelease("r-test", {LINUX: PackArchive((tmp_path / "missing").as_uri(), 1,
+                                                        "0" * 64)})
+    with pytest.raises(StoreError, match="cannot be downloaded"):
+        fetch(store_folder, missing, platform=LINUX, report=_quiet)
+    with pytest.raises(StoreError, match="cannot be read"):
+        fetch(store_folder, missing, tmp_path / "missing", LINUX, _quiet)
+    assert _left(store_folder) == []
+
+
+def test_the_packs_bots_are_listed_with_their_licence_and_the_platforms_command(tmp_path):
+    archive, release = _archive(tmp_path)
+    pack = fetch(tmp_path / "store", release, archive, LINUX, _quiet)
+    alpha, hive = packed_bots(pack, LINUX)
+    assert (alpha.agent_id, alpha.name, alpha.hivemind) == ("ann/alpha", "Alpha", False)
+    assert (alpha.root_dir, alpha.config) == (pack / "Alpha", pack / "Alpha" / "bot.toml")
+    assert (alpha.run_command, alpha.licence) == ("./alpha --fast", "Alpha/LICENSE.txt")
+    assert (hive.agent_id, hive.name, hive.hivemind) == ("bo/hive", "Hive", True)
+    assert hive.root_dir == pack / "Shared" / "hive" / "bin"
+    assert hive.config == pack / "Shared" / "hive" / "hive.bot.toml"
+    assert (hive.run_command, hive.licence) == (None, PACK_DEFAULT_LICENCE)
+    assert [bot.run_command for bot in packed_bots(pack, WINDOWS)] == ["alpha.exe", "hive.exe"]
+    assert [bot.run_command for bot in packed_bots(pack, "macos-arm64")] == [None, None]
+    with pytest.raises(StoreError, match="soccar-bots fetch"):
+        packed_bots(tmp_path / "nowhere", LINUX)
+
+
+def test_soccar_bots_fetches_then_lists(tmp_path, monkeypatch, capsys):
+    archive, release = _archive(tmp_path)
+    monkeypatch.setattr(store, "pinned_release", lambda: release)
+    monkeypatch.setattr(store, "platform_name", lambda: LINUX)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["list"])
+    assert stopped.value.code == 2 and "soccar-bots fetch" in capsys.readouterr().err
+    cli.main(["fetch", "--from", str(archive)])
+    pack = tmp_path / "bots" / "botpack" / "r-test"
+    assert capsys.readouterr().out.splitlines()[-1] == f"RLBot's pack r-test is in {pack}: 2 bots"
+    cli.main(["list"])
+    assert [line.split() for line in capsys.readouterr().out.splitlines()] == [
+        ["agent", "id", "name", "hivemind", "licence", "run", "command", "(linux-x86_64)"],
+        ["ann/alpha", "Alpha", "no", "Alpha/LICENSE.txt", "./alpha", "--fast"],
+        ["bo/hive", "Hive", "yes", "pack", "default", "none"]]
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["--help"])
+    shown = "".join(capsys.readouterr().out.split())           # The help wraps its lines.
+    assert stopped.value.code == 0 and str(tmp_path / "bots") in shown

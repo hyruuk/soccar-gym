@@ -31,6 +31,7 @@ rlbot = [
 [project.scripts]
 soccar-play = "soccar_gym.play:main"
 soccar-server = "soccar_gym.lan.server:main"
+soccar-bots = "soccar_gym.bots.cli:main"
 
 [project.urls]
 Repository = "https://github.com/hyruuk/soccar-gym"
@@ -42,7 +43,8 @@ packages = ["soccar_gym", "soccar_gym.lan", "soccar_gym.bots", "soccar_gym.bots.
 
 [tool.setuptools.package-data]
 soccar_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
-                 "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md"]
+                 "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md",
+                 "bots/botpack.toml"]
 
 [dependency-groups]
 dev = [
