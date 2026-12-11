@@ -164,9 +164,10 @@ class SoccarEnv(gymnasium.Env):
     ``"shuffle"``, each scenario once in every n seeds in a row, in an order the seeds fix; a
     ``reset`` without a seed plays the one after the last; and ``reset(options={"scenario":
     name or number})`` plays the one it names. So the same seed and actions give the same
-    attempt. ``reset(options={"attempt_start": ...})`` sets how that one attempt starts, and
-    :meth:`step_with` plays a step with controls in place of an action, which is how a
-    scenario's demonstration is played (:mod:`soccar_gym.scenarios.demos`). The observation ends with :data:`SCENARIO_VALUES` more values, its clock is the
+    attempt. ``reset(options={"attempt_start": ...})`` sets how that one attempt starts.
+    ``reset(options={"demonstrate": True})`` has the scenario's example drive the player's car
+    for that attempt, whatever actions ``step`` is given (:mod:`soccar_gym.scenarios.demos`),
+    and :meth:`step_with` plays a step with controls in place of an action. The observation ends with :data:`SCENARIO_VALUES` more values, its clock is the
     attempt's, ``info`` and :meth:`sample` say how the attempt goes
     (:data:`SCENARIO_SAMPLE_FIELDS`), and ``info["scenario_events"]`` lists the marks of the
     step.
@@ -300,6 +301,7 @@ class SoccarEnv(gymnasium.Env):
         self._only_scenario: int | None = None
         self._scenario_order, self._attempt_start = scenario_order, attempt_start
         self._scenario_place = -1
+        self._demo: Any = None
         if scenario is not None:
             if setup is not None:
                 raise ValueError("scenario: scenarios are played on this computer, not in a "
@@ -369,13 +371,24 @@ class SoccarEnv(gymnasium.Env):
             if start not in ATTEMPT_STARTS:
                 raise ValueError(f"options: attempt_start {start!r}: one of "
                                  f"{list(ATTEMPT_STARTS)}")
+            scenario = self._pack.scenarios[self._scenario_index(place)]
+            clients, bots, self._demo = (PLAYER,), self._chosen_bots, None
+            if (options or {}).get("demonstrate"):
+                # The scenario's example has the player's car, from the scenario's start.
+                from .scenarios.demos import BotAtTheWheel, driver_for
+                self._demo = driver_for(scenario)
+                if self._demo is None:
+                    raise ValueError(f"options: demonstrate: scenario {scenario.name} has no "
+                                     f"example")
+                start = "now"
+                if isinstance(self._demo, BotAtTheWheel):
+                    clients, bots = (), {**(bots or {}), PLAYER: self._demo.bot}
             if self._simulation is not None:
                 self._simulation.close()
             self._scenario_place = place
             self._simulation = attempt_simulation(
-                self._pack.scenarios[self._scenario_index(place)],
-                self._team_size, self._ticks_per_step, (PLAYER,), self.np_random,
-                self._car_bodies, self._chosen_bots, start,
+                scenario, self._team_size, self._ticks_per_step, clients, self.np_random,
+                self._car_bodies, bots, start,
                 self._countdown_ticks, self._bot_wait_seconds, self._on_bot_failure, recorded)
         else:
             from .simulation import MatchSimulation
@@ -399,6 +412,10 @@ class SoccarEnv(gymnasium.Env):
         self._check_it_can_step()
         pad = self._pad(action)
         self._view.press_ball_cam(pad.ball_cam)
+        if self._demo is not None:
+            # A demonstration: the example drives, and the action's ball cam button looks on.
+            return self._step_with(None if self._player_is_a_bots
+                                   else self._demo.controls(self._snapshot))
         return self._step_with(controls_from_pad(pad, self._controller_settings))
 
     def step_with(self, controls: Controls) -> tuple[np.ndarray, float, bool, bool,
@@ -412,7 +429,14 @@ class SoccarEnv(gymnasium.Env):
         if self._lan is not None:
             raise ValueError("step_with: a LAN match's server takes each player's controls")
         self._check_it_can_step()
+        if self._player_is_a_bots:
+            raise ValueError("step_with: a bot demonstrates this attempt and has the car")
         return self._step_with(controls)
+
+    @property
+    def _player_is_a_bots(self) -> bool:
+        """Whether a bot drives the player's car: in a demonstration by a built-in bot."""
+        return self._demo is not None and hasattr(self._demo, "bot")
 
     @property
     def snapshot(self) -> Snapshot | None:
@@ -427,10 +451,10 @@ class SoccarEnv(gymnasium.Env):
         if self._simulation.has_ended:
             raise ValueError("the match has ended: call reset")
 
-    def _step_with(self, controls: Controls) -> tuple[np.ndarray, float, bool, bool,
+    def _step_with(self, controls: Controls | None) -> tuple[np.ndarray, float, bool, bool,
                                                      dict[str, Any]]:
         score_before = self._snapshot.match.score
-        self._simulation.step({PLAYER: controls})
+        self._simulation.step({} if controls is None else {PLAYER: controls})
         self._snapshot = self._simulation.snapshot()
         self._view.advance(self._snapshot, self._ticks_per_step / TICKS_PER_SECOND)
         score = self._snapshot.match.score

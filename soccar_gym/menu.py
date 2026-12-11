@@ -649,11 +649,15 @@ def pack_screen(menu: Menu, pack: Pack) -> Screen:
         rows += choice.rows()
         if len(names) > 1:
             rows.append(Row("Or start at one of them:", selectable=False))
+        # Where only some have an example to show, the row says which.
+        some = len({scenario.demo is None for scenario in pack.scenarios}) == 2
         for place, scenario in enumerate(pack.scenarios):
             done = menu.progress.of(pack.name, scenario.name)
             best = done["best_seconds"]
             value = ("not played yet" if not done["attempts"] else "not passed yet"
                      if best is None else f"passed in {best:.2f} s")
+            if some and scenario.demo is not None:
+                value = f"has an example   ·   {value}"
             rows.append(Row(scenario.title or scenario.name, value,
                             accept=lambda place=place: play(place)))
         return [*rows, Row("Back", accept=menu.pop)]

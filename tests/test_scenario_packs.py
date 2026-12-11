@@ -1,11 +1,14 @@
 """The packs that come with soccar-gym: each scenario has a demonstration, which passes it;
 doing nothing does not, nor does the plain way round the mechanic it is there to teach."""
 
+import dataclasses
+
 import pytest
 from scripted import Aerial, Carry, DriveAtBall, HalfFlip, Pilot, SpeedFlip, Wavedash, fly
 
 from soccar_gym.env import SoccarEnv
-from soccar_gym.scenarios.demos import analog_action, driver_for
+from soccar_gym.scenarios.demos import (BotAtTheWheel, Demonstration, analog_action, driver_for,
+                                        make_driver)
 
 from soccar_gym.controls import NO_CONTROLS
 from soccar_gym.scenarios import PLAYER
@@ -82,6 +85,37 @@ def test_an_env_steps_with_a_demonstrations_controls_whatever_its_input_mode():
         env.step_with(driver.controls(env.snapshot))
     with pytest.raises(ValueError, match="attempt_start 'soon'"):
         env.reset(options={"attempt_start": "soon"})
+
+
+def test_the_env_plays_a_scenarios_example_itself_whatever_the_actions():
+    env = SoccarEnv(scenario="mechanics/speed-flip")            # digital, starts on an input
+    env.reset(seed=0, options={"demonstrate": True})
+    assert env.snapshot.scenario.waiting is False
+    nothing, terminated = env.action_space.sample() * 0, False
+    while not terminated:
+        _, reward, terminated, _, info = env.step(nothing)
+    assert (reward, info["scenario_reason"]) == (1.0, "speed_flip")
+    env.reset(seed=0)                                           # the next attempt is the player's
+    assert env.snapshot.scenario.waiting and env.step(nothing)[2] is False
+    free = SoccarEnv(scenario="free-play")
+    with pytest.raises(ValueError, match="demonstrate: scenario free-play has no example"):
+        free.reset(options={"demonstrate": True})
+
+
+def test_a_built_in_bot_can_be_a_scenarios_example_and_then_drives_the_players_car():
+    scenario = dataclasses.replace(load_pack(BUILT_IN_FOLDER / "basics.toml").scenarios[0],
+                                   demo={"driver": "beast"})
+    assert isinstance(driver_for(scenario), BotAtTheWheel)
+    with pytest.raises(ValueError, match="reads the match as bots do"):
+        driver_for(scenario).controls(None)
+    with pytest.raises(ValueError, match="driver 'beast' takes no"):
+        make_driver({"driver": "beast", "aim": "shot"})
+    shown = Demonstration(scenario)
+    status = shown.play()
+    assert shown.simulation.bots[PLAYER] == "beast" and status.outcome in ("passed", "failed")
+    assert shown.simulation.returned_controls[PLAYER] is not None
+    with pytest.raises(ValueError, match="has no example"):
+        Demonstration(dataclasses.replace(scenario, demo=None))
 
 
 def test_the_mechanics_pack_teaches_in_the_order_of_the_ranks():

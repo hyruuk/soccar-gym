@@ -106,13 +106,21 @@ def test_a_collection_is_a_screen_of_its_own_whose_packs_are_picked_by_tag():
     (folder / "b.toml").write_text(pack.format("Saves", '"Goalie", "Saves"'))
     (folder / "a.toml").write_text(pack.format("wall shots", '"Striker"'))
     (folder / "c.toml").write_text(pack.format("Aerials", '"Striker", "Aerials"'))
+    two = pack.format("Two", '"Striker"') + pack[pack.index("[[scenario]]"):].replace(
+        "shot-01", "shot-02").replace("passes", 'demo = { driver = "beast" }\npasses')
+    (user_folder() / "two.toml").write_text(two)
     (folder / "broken.toml").write_text("[[scenario]]\n")
     progress = Progress(None)
     progress.add("c", Attempt("shot-01", "passed", 2.5, "goal"))
     menu = make_menu(progress)
     choose(menu, "Training")
     assert [(row.label, row.value) for row in menu.view().rows][3:] == [
-        ("Community packs", "4 packs"), ("Back", "")]
+        ("Two", "0/2 passed"), ("Community packs", "4 packs"), ("Back", "")]
+    # In a pack of which only some scenarios have an example, a row says so.
+    choose(menu, "Two")
+    assert [(row.label, row.value) for row in menu.view().rows][-3:-1] == [
+        ("shot-01", "not played yet"), ("shot-02", "has an example   ·   not played yet")]
+    choose(menu, "Back")
     choose(menu, "Community packs")
     assert menu.view().title == "COMMUNITY PACKS"
     # By title; a file that makes no pack is not listed.
@@ -127,6 +135,7 @@ def test_a_collection_is_a_screen_of_its_own_whose_packs_are_picked_by_tag():
     assert value(menu, "Show") == "Saves (1)"
     choose(menu, "Saves")
     assert menu.view().title == "SAVES"
+    assert value(menu, "shot-01") == "not played yet"
     request = choose(menu, "Play")
     assert find(request.scenario)[0].path == folder / "b.toml"
 
@@ -260,10 +269,10 @@ _WINDOW = textwrap.dedent("""
     told["waits"] = (scenario(), window._env.sample()["phase"])
     told["footer"] = window._footer()
     press(pygame.K_h)
-    told["demo"] = (window._footer(), window._env.sample()["phase"], window._demo is not None)
+    told["demo"] = (window._footer(), window._env.sample()["phase"], window._demo)
     frames(200)
     told["after_demo"] = (scenario(), window._env.sample()["phase"], len(window._run.results),
-                          window._demo is None)
+                          not window._demo)
     held.update({pygame.K_w, "boost"})
     frames(200)
     held.clear()
@@ -286,14 +295,14 @@ _WINDOW = textwrap.dedent("""
         told["paused"] = [row.label for row in window._pause.view().rows]
         next(row for row in window._pause.view().rows if row.label == "Show example").accept()
         frames(3)
-        told["from_the_menu"] = (window._pause is None, window._demo is not None,
+        told["from_the_menu"] = (window._pause is None, window._demo,
                                  window._env.sample()["phase"])
         window._handle(escape)
         told["paused_in_the_example"] = [row.label for row in window._pause.view().rows]
         next(row for row in window._pause.view().rows
              if row.label == "Back to my attempt").accept()
         frames(2)
-        told["back"] = (scenario(), window._env.sample()["phase"], window._demo is None)
+        told["back"] = (scenario(), window._env.sample()["phase"], not window._demo)
     for _ in range(len(pack.scenarios)):
         if window._env is not None and not window._done:
             press(pygame.K_n)

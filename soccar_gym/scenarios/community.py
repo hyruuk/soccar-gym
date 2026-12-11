@@ -16,9 +16,17 @@ What a shot becomes:
 - the ball starts where and as fast as the pack says (one set at rest in the air drops, as in
   the game); the car starts at rest on its wheels where the pack puts it, with unlimited boost.
 
-These packs are not curated. Nothing checks that a shot can be scored, none has an example to
-show, and a shot made for another map may start somewhere odd; a shot whose ball or car starts
-outside this arena is left out, and the report says so (:class:`Report`).
+These packs are not curated. Nothing checks that a shot can be scored, and a shot made for
+another map may start somewhere odd; a shot whose ball or car starts outside this arena is left
+out, and the report says so (:class:`Report`).
+
+No pack comes with an example of a shot being scored. :func:`add_examples` looks for one on
+this computer: it plays each shot with the drivers soccar-gym has (the pilot of its own packs'
+examples, then Beast, its stronger bot), and the first that passes becomes the shot's ``demo``,
+which "Show example" plays. A shot neither passes is left without one, and so is a goalie's
+shot that neither saves: one that passes because the time ran out shows nothing. It is done here and not
+ahead of time because a driver's arithmetic differs in its last bits from one CPU to the next,
+and with it the attempt: an example is one where it was found.
 """
 
 from __future__ import annotations
@@ -30,10 +38,12 @@ import json
 import math
 import re
 import tarfile
+import os
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -106,6 +116,24 @@ class Report:
         return lines
 
 
+@dataclass
+class Examples:
+    """What a search for examples came to.
+
+    :ivar shots: the shots that had none.
+    :ivar found: how many of them got one, by the driver that passes them.
+    """
+
+    shots: int = 0
+    found: Counter = field(default_factory=Counter)
+
+    def lines(self) -> list[str]:
+        found = sum(self.found.values())
+        return [f"{found} of {self.shots} shots have an example now"
+                + "".join(f", {count} by {driver}" for driver, count in self.found.items()),
+                f"{self.shots - found} have none: neither driver passes them"]
+
+
 def collection_folder() -> Path:
     """Where this computer keeps the converted packs."""
     return user_folder() / COLLECTION
@@ -142,9 +170,7 @@ def remove(folder: Path | None = None) -> int:
     if not folder.is_dir():
         return 0
     for path in sorted(folder.glob("*.toml")):
-        with open(path, encoding="utf-8", errors="replace") as file:
-            ours = file.readline().rstrip("\n") == MARKER
-        if ours:
+        if _is_converted(path):
             path.unlink()
             removed += 1
     readme = folder / "README.txt"
@@ -154,6 +180,103 @@ def remove(folder: Path | None = None) -> int:
     if not any(folder.iterdir()):
         folder.rmdir()
     return removed
+
+
+def add_examples(folder: Path | None = None, processes: int | None = None,
+                 report: Callable[[str], None] = lambda line: None) -> Examples:
+    """Look for an example of each shot of the packs a fetch wrote into ``folder``, and write
+    the ones found into the packs' files as the shots' ``demo``. A shot that has one keeps it.
+
+    :param processes: how many processes play the shots; None for one a processor, 1 for
+        this one alone.
+    :param report: told how far the search is, a line at a time.
+    """
+    folder = collection_folder() if folder is None else Path(folder)
+    files = [path for path in sorted(folder.glob("*.toml")) if _is_converted(path)]
+    processes = (os.cpu_count() or 1) if processes is None else processes
+    examples = Examples()
+    if processes <= 1:
+        found = map(_examples_of, map(str, files))
+        pool = None
+    else:
+        pool = ProcessPoolExecutor(processes)
+        found = pool.map(_examples_of, map(str, files))
+    try:
+        for done, (path, (shots, demos)) in enumerate(zip(files, found, strict=True), start=1):
+            examples.shots += shots
+            if demos:
+                _write_demos(path, demos)
+                examples.found.update(demo["driver"] for demo in demos.values())
+            if done % 20 == 0 or done == len(files):
+                report(f"{done} of {len(files)} packs: {sum(examples.found.values())} of "
+                       f"{examples.shots} shots have an example")
+    finally:
+        if pool is not None:
+            pool.shutdown()
+    return examples
+
+
+def _candidates(kind: str) -> list[dict[str, Any]]:
+    """The examples to try for a shot of a ``kind`` of pack, the cheapest first."""
+    return [{"driver": "pilot", "aim": "shot" if kind == "Striker" else "block"},
+            {"driver": "beast"}]
+
+
+def _examples_of(path_text: str) -> tuple[int, dict[str, dict[str, Any]]]:
+    """How many shots of the pack in the file have no example, and the example found for each
+    of those that one was found for. Runs in a process of its own."""
+    import dataclasses
+
+    from ..simulation import load_homemade_arena
+    from .demos import Demonstration
+    load_homemade_arena()
+    pack = load_pack(Path(path_text))
+    kind = "Goalie" if "Goalie" in pack.tags else "Striker"
+    without = [scenario for scenario in pack.scenarios if scenario.demo is None]
+    demos = {}
+    for scenario in without:
+        for demo in _candidates(kind):
+            tried = Demonstration(dataclasses.replace(scenario, demo=demo))
+            try:
+                status = tried.play()
+                # Passed by what the driver did: a goalie's shot that only ran out of time
+                # passes with nothing done, and shows nothing.
+                passed = status.outcome == "passed" and status.reason != "time"
+            except Exception:       # noqa: BLE001
+                # A driver that fails on a shot is no example of it: Beast, which is not
+                # soccar-gym's code, divides by zero when the ball is right over a car.
+                passed = False
+            finally:
+                tried.simulation.close()
+            if passed:
+                demos[scenario.name] = demo
+                break
+    return len(without), demos
+
+
+def _write_demos(path: Path, demos: Mapping[str, Mapping[str, Any]]) -> None:
+    """Write each scenario's ``demo`` into the pack's file, under the scenario's name. The
+    file stays as it was if it would no longer make a pack."""
+    before = path.read_text(encoding="utf-8")
+    lines = []
+    for line in before.splitlines():
+        lines.append(line)
+        name = re.fullmatch(r'name = "([a-z0-9-]+)"', line)
+        if name and name[1] in demos:
+            values = ", ".join(f"{key} = {_quoted(value) if isinstance(value, str) else value}"
+                               for key, value in demos[name[1]].items())
+            lines.append(f"demo = {{ {values} }}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    try:
+        load_pack(path)
+    except ScenarioFileError:
+        path.write_text(before, encoding="utf-8", newline="\n")
+        raise
+
+
+def _is_converted(path: Path) -> bool:
+    with open(path, encoding="utf-8", errors="replace") as file:
+        return file.readline().rstrip("\n") == MARKER
 
 
 def _download(source: Source) -> bytes:
@@ -397,7 +520,8 @@ names its pack's author, title and code. The packs are their authors' work: socc
 come with them and grants no rights over them. They are here for your own practice.
 
 They are not curated: nothing checks that a shot can be scored, and shots whose ball or car
-would start outside soccar-gym's arena were left out.
+would start outside soccar-gym's arena were left out. `soccar-scenarios examples` looks, on
+this computer, for an example of each shot being passed, by one of soccar-gym's own drivers.
 
 `soccar-scenarios remove` deletes these files again, and leaves any other file alone.
 """

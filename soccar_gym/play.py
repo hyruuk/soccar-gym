@@ -113,7 +113,6 @@ from .menu import (Command, Menu, MenuPainter, Request, Row, ServerFinder,  # no
                    summary_screen,
                    pause_screen, start_menu)
 from .pacing import wait_for  # noqa: E402
-from .scenarios.demos import driver_for  # noqa: E402
 from .scenarios.files import collections as pack_collections  # noqa: E402
 from .scenarios.files import find, load_pack, pack_files  # noqa: E402
 from .scenarios.program import ON_FAIL, Program, Run  # noqa: E402
@@ -479,7 +478,8 @@ class PlayWindow:
         self.menu.push(start_menu(self.menu))
         self._run: Run | None = None
         self._next_at: float | None = None
-        self._demo: Any = None
+        #: Whether the attempt on screen is the scenario's example, not the player's.
+        self._demo = False
         self._demo_from = 0.0
         self._let_go = True
         self._done = False
@@ -635,7 +635,7 @@ class PlayWindow:
         if self._env is not None:
             self._env.close()
         self._env, self._request, self._pause = None, None, None
-        self._run, self._next_at, self._demo = None, None, None
+        self._run, self._next_at, self._demo = None, None, False
         self._stop_host()
         self._set_frame_size(self._session().frame_size(self._screen))
 
@@ -797,9 +797,8 @@ class PlayWindow:
         if scenario is None:
             return
         run = self._run
-        self._env.reset(seed=run.seed, options={"scenario": run.current,
-                                                "attempt_start": "now"})
-        self._demo, self._demo_from = driver_for(scenario), time.perf_counter() + DEMO_LEAD_SECONDS
+        self._env.reset(seed=run.seed, options={"scenario": run.current, "demonstrate": True})
+        self._demo, self._demo_from = True, time.perf_counter() + DEMO_LEAD_SECONDS
         self._playing, self._next_at = True, None
 
     def _holds_nothing(self, action: np.ndarray) -> bool:
@@ -829,7 +828,7 @@ class PlayWindow:
         """Start the attempt the run says is next; when it is through, show what it came to
         (in an experiment, close the window)."""
         run = self._run
-        self._next_at, self._demo = None, None
+        self._next_at, self._demo = None, False
         if not run.finished:
             self._env.reset(seed=run.seed, options={"scenario": run.current})
             self._playing, self._let_go = True, False
@@ -882,7 +881,7 @@ class PlayWindow:
             training = []
             if self._demo_scenario() is not None and not self._experiment:
                 training.append(Row("Show example", accept=show_example))
-                if self._demo is not None:
+                if self._demo:
                     training.append(Row("Back to my attempt", accept=own_attempt))
             return training + host_rows()
 
@@ -992,11 +991,12 @@ class PlayWindow:
             return self._painter.paint(self.menu.view())
         solo = self._request is not None and self._request.kind in ("solo", "scenarios")
         self._stepped = self._playing and not (solo and self._pause is not None)
-        if self._stepped and self._demo is not None:
+        if self._stepped and self._demo:
             self._stepped = time.perf_counter() >= self._demo_from
             if self._stepped:
-                _, _, terminated, truncated, _ = self._env.step_with(
-                    self._demo.controls(self._env.snapshot))
+                # The env has the example drive; the action is nobody's.
+                _, _, terminated, truncated, _ = self._env.step(
+                    self._env.action_space.sample() * 0)
                 if terminated or truncated:
                     # Back to the player's own attempt, after the usual moment.
                     self._playing = False
@@ -1032,7 +1032,7 @@ class PlayWindow:
         says; in training, while an attempt waits or is over, where the run is and its keys."""
         if self._run is not None:
             run = self._run
-            if self._demo is not None:
+            if self._demo:
                 return "Example   ·   H again   ·   R your turn"
             if self._experiment or self._env.sample()["phase"] == "play" or run.finished:
                 return ""

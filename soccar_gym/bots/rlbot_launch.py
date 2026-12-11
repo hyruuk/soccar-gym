@@ -196,8 +196,8 @@ def _group_lives(process: subprocess.Popen) -> bool:
         return any(_in_group(entry, process.pid) for entry in Path("/proc").iterdir()
                    if entry.name.isdigit())
     # Elsewhere a signal to the group is the only way to ask, and a killed process counts
-    # until the system has collected it: that is left five seconds to happen (a busy Mac
-    # took more than one).
+    # until the system has collected it: that is left five seconds to happen. Until then the
+    # signal is taken, or, on a Mac, refused as not permitted: neither says a process lives.
     deadline = time.monotonic() + 5.0
     while True:
         try:
@@ -205,7 +205,7 @@ def _group_lives(process: subprocess.Popen) -> bool:
         except ProcessLookupError:
             return False
         except PermissionError:
-            return True
+            pass
         if time.monotonic() >= deadline:
             return True
         time.sleep(0.02)

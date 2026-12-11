@@ -7,10 +7,13 @@ The play window plays it on a key; an agent's code can play it through
 :meth:`~soccar_gym.env.SoccarEnv.step_with`, or turn its controls into the env's analog
 actions (:func:`analog_action`) for demonstrations to learn from.
 
-There are two kinds. :class:`Pilot` drives or flies at a point, crudely, by what it sees. The
-others (:class:`Script`) do one mechanic by rote from the scenario's own start: a speed flip is
-the same steps every time. Each shows that its scenario can be passed, not how well it can be
-played; the tests play every demonstration of soccar-gym's packs and check that it passes.
+There are three kinds. :class:`Pilot` drives or flies at a point, crudely, by what it sees.
+The scripts (:class:`Script`) do one mechanic by rote from the scenario's own start: a speed flip
+is the same steps every time. And a built-in bot (:data:`BOT_DRIVERS`) plays the scenario as it
+plays a match: it reads the match as bots do, not a snapshot, so the attempt's simulation puts
+it at the player's wheel (:class:`Demonstration`, or the env's ``reset`` option
+``demonstrate``). Each shows that its scenario can be passed, not how well it can be played;
+the tests play every demonstration of soccar-gym's packs and check that it passes.
 """
 
 from __future__ import annotations
@@ -343,12 +346,29 @@ def analog_action(controls: Controls) -> np.ndarray:
 
 
 
+class BotAtTheWheel:
+    """A built-in bot as a scenario's example: ``demo = { driver = "beast" }``. The attempt's
+    simulation has it drive the player's car; it gives no controls from a snapshot.
+
+    :ivar bot: the bot's name, one of :data:`BOT_DRIVERS`.
+    """
+
+    def __init__(self, bot: str) -> None:
+        self.bot = bot
+
+    def controls(self, snapshot) -> Controls:
+        raise ValueError(f"{self.bot} reads the match as bots do, not a snapshot: play its "
+                         f"example with Demonstration, or the env's reset option demonstrate")
+
+
 #: The drivers a scenario's ``demo`` can name.
 DRIVERS: Mapping[str, type] = {
     "pilot": Pilot, "drive_at_ball": DriveAtBall, "dodge_shot": DodgeShot,
     "half_flip": HalfFlip, "wavedash": Wavedash, "aerial": Aerial, "carry": Carry,
     "speed_flip": SpeedFlip,
 }
+#: The built-in bots a scenario's ``demo`` can name as well, which take no parameters.
+BOT_DRIVERS = ("beast",)
 
 
 def make_driver(demo: Mapping[str, Any]) -> Driver:
@@ -359,8 +379,12 @@ def make_driver(demo: Mapping[str, Any]) -> Driver:
     """
     parameters = dict(demo)
     name = parameters.pop("driver", None)
+    if name in BOT_DRIVERS:
+        if parameters:
+            raise ValueError(f"demo: driver {name!r} takes no {sorted(parameters)}")
+        return BotAtTheWheel(name)
     if name not in DRIVERS:
-        raise ValueError(f"demo: driver {name!r} is not one of {list(DRIVERS)}")
+        raise ValueError(f"demo: driver {name!r} is not one of {[*DRIVERS, *BOT_DRIVERS]}")
     try:
         inspect.signature(DRIVERS[name]).bind(**parameters)
         return DRIVERS[name](**parameters)
@@ -371,3 +395,41 @@ def make_driver(demo: Mapping[str, Any]) -> Driver:
 def driver_for(scenario: Scenario) -> Driver | None:
     """A new driver that demonstrates ``scenario``, or None if it names none."""
     return None if scenario.demo is None else make_driver(scenario.demo)
+
+
+class Demonstration:
+    """An attempt at a scenario with its example at the wheel, from the scenario's start.
+
+    :ivar simulation: the attempt's simulation.
+    :raises ValueError: the scenario has no example.
+    """
+
+    def __init__(self, scenario: Scenario, **attempt: Any) -> None:
+        from .attempt import attempt_simulation        # RocketSim, which reading a pack needs not.
+        driver = driver_for(scenario)
+        if driver is None:
+            raise ValueError(f"scenario {scenario.name} has no example")
+        if isinstance(driver, BotAtTheWheel):
+            self._driver = None
+            self.simulation = attempt_simulation(scenario, client_cars=(),
+                                                 bots={PLAYER: driver.bot}, start="now",
+                                                 **attempt)
+        else:
+            self._driver = driver
+            self.simulation = attempt_simulation(scenario, start="now", **attempt)
+
+    def step(self) -> None:
+        """Play one step."""
+        if self._driver is None:
+            self.simulation.step({})
+        else:
+            self.simulation.step({PLAYER: self._driver.controls(self.simulation.snapshot())})
+
+    def play(self, steps: int = 6000):
+        """Play until the attempt ends, ``steps`` at most; how it stands then
+        (:class:`~soccar_gym.scenarios.rules.ScenarioStatus`)."""
+        for _ in range(steps):
+            if self.simulation.has_ended:
+                break
+            self.step()
+        return self.simulation.snapshot().scenario

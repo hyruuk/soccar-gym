@@ -68,9 +68,12 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
 - `attempt_start`: `"input"` (the default: everything holds still until the first action that
   is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`;
   `reset(options={"attempt_start": "now"})` sets it for one episode.
-- Examples to learn from: `driver_for(scenario)` (`soccar_gym.scenarios.demos`) gives the
-  scenario's example as a driver, asked once a step for the car's controls from
-  `env.unwrapped.snapshot`. `env.unwrapped.step_with(controls)` plays a step with them, and
+- Examples to learn from: `reset(options={"demonstrate": True})` has the scenario's example
+  drive the player's car for that attempt, whatever actions `step` is then given; the
+  controls it gave are in `sample()` (`blue1_returned_*`). Or drive it yourself:
+  `driver_for(scenario)` (`soccar_gym.scenarios.demos`) gives the example as a driver, asked
+  once a step for the car's controls from `env.unwrapped.snapshot` (not `beast`, which reads
+  the match as bots do). `env.unwrapped.step_with(controls)` plays a step with them, and
   `analog_action(controls)` turns them into an action of an `input_mode="analog"` env, which
   every example of soccar-gym's packs passes its scenario with:
 
@@ -223,6 +226,7 @@ A scenario's `demo` names the driver that shows how it is done, with the driver'
 | `aerial` | a fast aerial at the ball | `second_jump_at`: the step of the second jump; `cruise` |
 | `carry` | keeps the ball on the roof, through the gates if there are any | `flick_at`: the step it flicks on |
 | `speed_flip` | a speed flip, then at the ball or the next gate | `degrees`: the dodge's angle |
+| `beast` | Beast, the built-in bot, plays the scenario as it plays a match | |
 
 The `pilot` goes by what it sees, so it may well pass a scenario of your own; the others repeat
 fixed steps and fit the starts they were written for. A driver shows that a scenario can be
@@ -266,6 +270,7 @@ of them, decoded. They do not come with soccar-gym; a command fetches them onto 
 
 ```bash
 soccar-scenarios fetch       # 11 MB from PyPI, checked against a pinned SHA-256
+soccar-scenarios examples    # look for an example of each shot: minutes, on every processor
 soccar-scenarios remove      # delete them again
 ```
 
@@ -289,10 +294,17 @@ attempt starts on your first input.
 
 These packs are not curated, unlike `basics` and `mechanics`:
 
-- Nothing checks that a shot can be scored here, and none has an example to show. Most are
-  made for good players: the pilot of `basics`' examples scores 252 of the 4,642 striker
-  shots, and Beast, the stronger built-in bot, 91 of the 350 striker shots of the first 24
-  packs.
+- Nothing checks that a shot can be scored here, and no pack comes with examples: nobody
+  recorded a player scoring them. `soccar-scenarios examples` looks for one on your computer.
+  It plays each shot with soccar-gym's own drivers, the pilot of `basics`' examples and then
+  Beast, its stronger bot, and the first that passes becomes the shot's `demo`, which "Show
+  example" plays. Most shots are made for good players, and a shot neither driver passes
+  stays without an example, as does a goalie's shot that neither saves. On the computer this
+  was measured on, 1,732 of the 5,416 shots got one (1,415 of the 4,642 striker shots, 317
+  of the 774 goalie shots), in 248 of the 295 packs, in about 25 minutes on 24 processors;
+  a pack's screen says which shots have one. The search is done on your
+  computer because a driver's arithmetic differs in its last bits from one CPU to the next,
+  and the attempt with it: an example passes where it was found.
 - 64 shots whose ball or car would start outside this arena (packs made for other maps) are
   left out, and the 2 packs that have no other shot with them.
 - Doing nothing passes 383 of the 774 goalie shots (the ball is not in the goal when the time
