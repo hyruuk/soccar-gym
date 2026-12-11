@@ -6,8 +6,8 @@ import pytest
 from soccar_gym.camera import CameraSettings
 from soccar_gym.controls import Button, InputMode
 from soccar_gym.settings import (AUTO_MAX_HEIGHT, Bindings, PlaySettings, SettingsError,
-                                    binding_label, load_settings, save_settings, seat_names,
-                                    settings_text)
+                                    binding_label, bot_seats, load_settings, save_settings,
+                                    seat_names, settings_text)
 
 
 def test_a_missing_file_gives_the_defaults(tmp_path):
@@ -26,6 +26,8 @@ def test_settings_written_read_back_the_same(tmp_path):
         fullscreen=False, window=(1600, 900), resolution=(1920, 1080), vsync=False,
         input_mode=InputMode.DIGITAL, team_size=2, seconds=120.0,
         bindings=Bindings().bind(Button.AIR_ROLL_LEFT, "pad:leftshoulder"),
+        bots={"orange1": "rlbot:SubparNova/KilobyteReduced?skill=7", "blue2": "beast",
+              "orange2": 'file:C:\\bots\\a "quoted" bot\\bot.toml'},
     ).replace(camera={"field_of_view": 100.0, "stiffness": 0.45},
               controller={"steering_sensitivity": 1.3})
     path = tmp_path / "deep" / "settings.toml"
@@ -54,6 +56,8 @@ def test_a_file_sets_only_what_it_names(tmp_path):
     ("[bindings]\njump = [\"key:nonsense\"]\n", "key:nonsense"),
     ("[bindings]\njump = [\"pad:z\"]\n", "pad:z"),
     ("[match]\nteam_size = 4\n", "team_size"),
+    ("[bots]\nblue1 = \"beast\"\n", "'blue1': not a setting there"),
+    ("[bots]\norange1 = 7\n", "bots orange1 7: a bot's name"),
 ])
 def test_a_wrong_file_says_where_and_what(tmp_path, text, said):
     path = tmp_path / "settings.toml"
@@ -109,3 +113,9 @@ def test_seats_alternate_blue_and_orange():
     assert seat_names(2, 3) == ("blue1", "orange1", "blue2")
     with pytest.raises(ValueError):
         seat_names(1, 3)
+
+
+def test_bots_drive_the_opponents_then_the_players_teammates():
+    assert PlaySettings().bots == {}
+    assert bot_seats(1) == ("orange1",)
+    assert bot_seats(3) == ("orange1", "orange2", "orange3", "blue2", "blue3")

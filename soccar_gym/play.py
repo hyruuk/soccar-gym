@@ -81,6 +81,7 @@ import pygame  # noqa: E402
 from pygame._sdl2 import controller as sdl_controller  # noqa: E402
 from pygame._sdl2.video import Renderer, Texture, Window  # noqa: E402
 
+from .bots.registry import KINDS  # noqa: E402
 from .bots.rlbot_launch import BotFailure  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import BUTTON_COUNT, AnalogInput, Button, InputMode, analog_from_buttons  # noqa: E402
@@ -115,6 +116,8 @@ HOST_START_SECONDS = 20.0
 #: How long a step waits for a hosted bot's answer (s): half of a step's time. A bot that has
 #: not answered by then leaves its car on its latest controls for the step.
 BOT_WAIT_SECONDS = 0.008
+#: The kinds of bots that are hosted: other people's, written for RLBot.
+HOSTED_KINDS = KINDS[1:]
 _MOUSE_NAMES = {index + 1: name for name, index in MOUSE_BUTTONS.items()}
 _PAD_NAMES = {number: name for name, number in PAD_BUTTONS.items()}
 
@@ -539,6 +542,9 @@ class PlayWindow:
         elif request.kind == "join":
             lan = {"server": request.server, "seats": list(request.seats),
                    "seat": request.seat}
+        # The community's bots were trained in an Octane, and drive one here.
+        octanes = {car: "octane" for car, bot in request.bots
+                   if bot.partition(":")[0] in HOSTED_KINDS}
         try:
             env = SoccarEnv(render_mode="rgb_array", render_width=size[0],
                             render_height=size[1], camera=dataclasses.asdict(session.camera),
@@ -546,6 +552,7 @@ class PlayWindow:
                             controller=dataclasses.asdict(session.controller),
                             team_size=request.team_size,
                             match_seconds=request.seconds, bots=dict(request.bots),
+                            car_bodies=octanes,
                             bot_wait_seconds=BOT_WAIT_SECONDS, on_bot_failure="chaser", **lan)
             try:
                 env.reset(seed=request.seed)
