@@ -22,6 +22,11 @@ go of. A moment after it ends the next one starts: the next scenario after a pas
 one again after a fail. R starts the attempt over, N and P step to the next and the previous
 scenario, Enter goes on at once (a controller: the D-pad's up, right and left, and A).
 
+**Show example.** Pause (Esc, or Start) and choose "Show example", or press H (the D-pad's
+down): the scenario plays from its start with a scripted driver at the wheel, so you see how
+it is done. It counts for nothing; when it is over the attempt is yours again, and R takes it
+back before that. Every scenario of soccar-gym's packs that can be passed has one.
+
 | flag | |
 |---|---|
 | `--passes N` | passes of a scenario before the next one (1) |
@@ -60,7 +65,26 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   seed. The same arguments, seed, options and actions give the same attempt, in another
   process too.
 - `attempt_start`: `"input"` (the default: everything holds still until the first action that
-  is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`.
+  is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`;
+  `reset(options={"attempt_start": "now"})` sets it for one episode.
+- Examples to learn from: `driver_for(scenario)` (`soccar_gym.scenarios.demos`) gives the
+  scenario's example as a driver, asked once a step for the car's controls from
+  `env.unwrapped.snapshot`. `env.unwrapped.step_with(controls)` plays a step with them, and
+  `analog_action(controls)` turns them into an action of an `input_mode="analog"` env, which
+  every example of soccar-gym's packs passes its scenario with:
+
+  ```python
+  from soccar_gym.scenarios.demos import analog_action, driver_for
+
+  env = gymnasium.make("Soccar-v0", scenario="mechanics", input_mode="analog",
+                       attempt_start="now").unwrapped
+  observation, info = env.reset(seed=8)                    # mechanics/speed-flip
+  driver = driver_for(env.pack.scenarios[8])
+  terminated = False
+  while not terminated:
+      action = analog_action(driver.controls(env.snapshot))
+      observation, reward, terminated, _, info = env.step(action)   # (observation, action) pairs
+  ```
 - The observation is a match's, plus 5 values: the next gate's position and radius, and the
   gates left (zeros without gates). Its clock is the attempt's. The layout stays that of
   `team_size`; a car the scenario leaves out is held out of play, as a demolished one.
@@ -119,6 +143,7 @@ boost = 100                        # what each car starts with
 unlimited_boost = true
 pads = false
 ball_cam = true                    # false: the camera starts on car cam
+demo = { driver = "pilot", aim = "shot" }   # the example: see "Examples" below
 
 [scenario.ball]                    # left out: at rest on the centre spot; ball = false: none
 position = [0, 1800, 600]          # a ball set without velocity hangs there until touched
@@ -180,6 +205,25 @@ no wavedash.
 A gate is a disc; the car passes it when the path of its centre between two ticks goes
 through the disc. Gates are drawn as rings, the next one brighter, and stop nothing.
 
+### Examples
+
+A scenario's `demo` names the driver that shows how it is done, with the driver's parameters
+(`soccar_gym.scenarios.demos`). A scenario without one has no example to show.
+
+| driver | what it does | parameters |
+|---|---|---|
+| `pilot` | drives or flies at the next gate, else at the ball, by what it sees | `aim`: `"target"`, `"shot"` (through the ball at the goal) or `"block"` (a save); `jumps`: 1 or 2; `cruise`: flying speed |
+| `drive_at_ball` | drives at the ball, up a wall too | |
+| `dodge_shot` | drives at the ball and flips into it | `dodge_within`: from how far, uu |
+| `half_flip`, `wavedash` | the mechanic, by rote | |
+| `aerial` | a fast aerial at the ball | `second_jump_at`: the step of the second jump; `cruise` |
+| `carry` | keeps the ball on the roof, through the gates if there are any | `flick_at`: the step it flicks on |
+| `speed_flip` | a speed flip, then at the ball or the next gate | `degrees`: the dodge's angle |
+
+The `pilot` goes by what it sees, so it may well pass a scenario of your own; the others repeat
+fixed steps and fit the starts they were written for. A driver shows that a scenario can be
+passed, not how well it can be played.
+
 ## The packs that come with it
 
 - `basics`: an open goal, a rolling ball, a slalom, a jump, a double jump, a take-off, three
@@ -206,6 +250,6 @@ through the disc. Gates are drawn as rings, the next one brighter, and stop noth
   is carrying the ball round a bend, for which no scripted solution passes yet.
 - `free-play`: the pitch, the ball, all the boost you want; nothing to pass or fail.
 
-A test plays every scenario with a scripted driver (`tests/scripted.py`) and checks that it
-passes, that doing nothing fails, and, in `mechanics`, that the plain way round the mechanic
-fails too.
+A test plays every scenario's example and checks that it passes, in the simulation and through
+the env's analog actions, that doing nothing fails, and, in `mechanics`, that the plain way
+round the mechanic fails too.

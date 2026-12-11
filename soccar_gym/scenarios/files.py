@@ -18,6 +18,7 @@
     unlimited_boost = true
     pads = false
     ball_cam = true                # false: the camera starts on car cam
+    demo = { driver = "pilot", aim = "shot" }   # who shows how: soccar_gym.scenarios.demos
 
     [scenario.ball]                # left out: at rest on the centre spot; ball = false: none
     position = [0, 4000, 93.15]
@@ -50,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from ..match import Car, Team
+from .demos import make_driver
 from .model import BallStart, CarStart, Gate, Scenario
 
 #: The packs that come with soccar-gym.
@@ -58,8 +60,8 @@ BUILT_IN_FOLDER = Path(__file__).resolve().parent / "packs"
 TEACHING_ORDER = ("basics", "mechanics")
 _PACK_KEYS = {"title", "description"}
 _SCENARIO_KEYS = {"name", "title", "instructions", "passes", "fails", "time_limit",
-                  "after_time", "boost", "unlimited_boost", "pads", "ball_cam", "ball", "cars",
-                  "gates"}
+                  "after_time", "boost", "unlimited_boost", "pads", "ball_cam", "demo", "ball",
+                  "cars", "gates"}
 _BALL_KEYS = {"position", "velocity", "angular_velocity"}
 _CAR_KEYS = {"position", "yaw", "pitch", "roll", "speed", "velocity", "angular_velocity",
              "boost", "jumped_ago", "bot"}
@@ -241,7 +243,9 @@ def _scenario(entry: Any) -> Scenario:
         raise ValueError("it has no name")
     values: dict[str, Any] = {key: entry[key] for key in (
         "name", "title", "instructions", "passes", "fails", "after_time", "boost",
-        "unlimited_boost", "pads", "ball_cam") if key in entry}
+        "unlimited_boost", "pads", "ball_cam", "demo") if key in entry}
+    if "demo" in entry:
+        make_driver(_table(entry["demo"], "demo"))      # Refuses a driver there is not.
     if "time_limit" in entry:
         if entry["time_limit"] is True:
             raise ValueError("time_limit: seconds, or false for none")

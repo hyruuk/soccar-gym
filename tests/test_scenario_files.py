@@ -135,6 +135,11 @@ def test_a_reference_to_nothing_is_refused(reference, problem):
     ('title = "First"', 'title = "First"\ndifficulty = 3', r"has no \['difficulty'\]"),
     ("radius = 200", "radius = -1", "scenario second: .*radius"),
     ("time_limit = 6", "time_limit = true", "time_limit: seconds, or false"),
+    ("time_limit = 6", 'time_limit = 6\ndemo = { driver = "magic" }',
+     "scenario first: demo: driver 'magic' is not one of"),
+    ("time_limit = 6", 'time_limit = 6\ndemo = { driver = "pilot", wings = 2 }',
+     "scenario first: demo: driver 'pilot': .*wings"),
+    ("time_limit = 6", 'time_limit = 6\ndemo = "pilot"', "scenario first: demo"),
     ("time_limit = 6", "time_limit = 6\nball_cam = 0", "scenario first: ball_cam is true or"),
     ('name = "second"', 'name = "first"', r"scenarios \['first'\] are there twice"),
     ("[scenario.ball]\nposition = [100, 2000, 300]", "[scenario.ball]\nposition = [100, 2000]",
@@ -170,3 +175,5 @@ def test_the_packs_that_come_with_soccar_gym_load():
             assert scenario.title and scenario.instructions, scenario.name
             assert len(scenario.instructions) <= 60, scenario.name
             assert scenario.team_size == 1, scenario.name
+            # What can be passed is shown how.
+            assert (scenario.demo is not None) == (scenario.time_limit is not None)

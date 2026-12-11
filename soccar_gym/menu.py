@@ -867,7 +867,8 @@ def controls_screen(menu: Menu) -> Screen:
 def pause_screen(menu: Menu, resume: Callable[[], None], leave: Callable[[], None],
                  host_rows: Callable[[], list[Row]] = list, paused_game: bool = True,
                  leaving: str = "Leave the match") -> Screen:
-    """The menu over a match: back to it, the host's commands, leave it, or quit."""
+    """The menu over a match: back to it, the rows of the moment (the host's commands; in
+    training, the scenario's example), leave it, or quit."""
     return Screen("PAUSED" if paused_game else "MENU", lambda: [
         Row("Resume", accept=resume), *host_rows(), Row(leaving, accept=leave),
         Row("Quit", accept=lambda: QUIT)],

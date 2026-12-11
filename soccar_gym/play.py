@@ -30,7 +30,10 @@ scenario after a pass and the same again after a fail, once through the pack. ``
 that program (:mod:`soccar_gym.scenarios.program`), ``--resume`` goes on with the pack's run
 left unfinished, and ``--results FILE`` writes every attempt's outcome. R (or the D-pad's up)
 starts the attempt over, N and P (the D-pad's right and left) go to the next and the previous
-scenario, and Enter goes on at once; what was passed is kept beside the settings file.
+scenario, and Enter goes on at once; what was passed is kept beside the settings file. "Show
+example" in the pause menu (or H, or the D-pad's down) shows how it is done: the scenario's
+demonstration plays (:mod:`soccar_gym.scenarios.demos`), counted for nothing, and then the
+attempt is the player's again.
 
 ``--experiment`` is for sessions that must run the same on every computer: no menu, no settings
 file (unless ``--settings`` names one, which is then only read), a window rather than
@@ -110,6 +113,7 @@ from .menu import (Command, Menu, MenuPainter, Request, Row, ServerFinder,  # no
                    summary_screen,
                    pause_screen, start_menu)
 from .pacing import wait_for  # noqa: E402
+from .scenarios.demos import driver_for  # noqa: E402
 from .scenarios.files import find, load_pack, pack_files  # noqa: E402
 from .scenarios.program import ON_FAIL, Program, Run  # noqa: E402
 from .scenarios.progress import FILE_NAME as PROGRESS_FILE_NAME  # noqa: E402
@@ -148,6 +152,9 @@ BETWEEN_ATTEMPTS_SECONDS = 1.5
 TRAINING_KEYS = {pygame.K_r: 0, pygame.K_n: 1, pygame.K_p: -1}
 TRAINING_BUTTONS = {pygame.CONTROLLER_BUTTON_DPAD_UP: 0, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 1,
                     pygame.CONTROLLER_BUTTON_DPAD_LEFT: -1}
+#: The key and the controller button that play a scenario's demonstration, and how long its
+#: first frame stays up before it starts.
+DEMO_KEY, DEMO_BUTTON, DEMO_LEAD_SECONDS = pygame.K_h, pygame.CONTROLLER_BUTTON_DPAD_DOWN, 0.8
 _MOUSE_NAMES = {index + 1: name for name, index in MOUSE_BUTTONS.items()}
 _PAD_NAMES = {number: name for name, number in PAD_BUTTONS.items()}
 
@@ -471,6 +478,8 @@ class PlayWindow:
         self.menu.push(start_menu(self.menu))
         self._run: Run | None = None
         self._next_at: float | None = None
+        self._demo: Any = None
+        self._demo_from = 0.0
         self._let_go = True
         self._done = False
         self._pause: Menu | None = None
@@ -625,7 +634,7 @@ class PlayWindow:
         if self._env is not None:
             self._env.close()
         self._env, self._request, self._pause = None, None, None
-        self._run, self._next_at = None, None
+        self._run, self._next_at, self._demo = None, None, None
         self._stop_host()
         self._set_frame_size(self._session().frame_size(self._screen))
 
@@ -755,18 +764,42 @@ class PlayWindow:
         if goes_on and not self._playing:
             self._next_attempt()
             return
-        step = None
+        step, demo = None, False
         if event.type == pygame.KEYDOWN and event.key not in self._bindings.keys:
-            step = TRAINING_KEYS.get(event.key)
+            step, demo = TRAINING_KEYS.get(event.key), event.key == DEMO_KEY
         elif event.type == pygame.CONTROLLERBUTTONDOWN and event.button not in self._bindings.pad:
-            step = TRAINING_BUTTONS.get(event.button)
-        if step is None or self._experiment:
+            step, demo = TRAINING_BUTTONS.get(event.button), event.button == DEMO_BUTTON
+        if self._experiment:
+            return
+        if demo:
+            self._start_demo()
+        if step is None:
             return
         if step:
             self._run.step(step)
             self._progress.keep_run(self._run)
             self._progress.save()
         self._next_attempt()
+
+    def _demo_scenario(self) -> Any:
+        """The scenario the run is at, if it has a demonstration; else None."""
+        run = self._run
+        if run is None or run.finished:
+            return None
+        scenario = run.pack.scenarios[run.pack.index(run.current)]
+        return scenario if scenario.demo is not None else None
+
+    def _start_demo(self) -> None:
+        """Play the demonstration of the scenario the run is at, from the scenario's start:
+        its driver has the car until the attempt ends, which counts for nothing."""
+        scenario = self._demo_scenario()
+        if scenario is None:
+            return
+        run = self._run
+        self._env.reset(seed=run.seed, options={"scenario": run.current,
+                                                "attempt_start": "now"})
+        self._demo, self._demo_from = driver_for(scenario), time.perf_counter() + DEMO_LEAD_SECONDS
+        self._playing, self._next_at = True, None
 
     def _holds_nothing(self, action: np.ndarray) -> bool:
         """Whether ``action`` leaves the car alone, as the env reads it: a stick within its
@@ -795,7 +828,7 @@ class PlayWindow:
         """Start the attempt the run says is next; when it is through, show what it came to
         (in an experiment, close the window)."""
         run = self._run
-        self._next_at = None
+        self._next_at, self._demo = None, None
         if not run.finished:
             self._env.reset(seed=run.seed, options={"scenario": run.current})
             self._playing, self._let_go = True, False
@@ -836,7 +869,23 @@ class PlayWindow:
                             accept=lambda: self._host_command("end")))
             return rows
 
-        pause.push(pause_screen(pause, resume, leave, host_rows, paused_game=solo,
+        def show_example() -> None:
+            self._pause = None
+            self._start_demo()
+
+        def own_attempt() -> None:
+            self._pause = None
+            self._next_attempt()
+
+        def rows() -> list[Row]:
+            training = []
+            if self._demo_scenario() is not None and not self._experiment:
+                training.append(Row("Show example", accept=show_example))
+                if self._demo is not None:
+                    training.append(Row("Back to my attempt", accept=own_attempt))
+            return training + host_rows()
+
+        pause.push(pause_screen(pause, resume, leave, rows, paused_game=solo,
                                 leaving=("Leave training" if self._run is not None
                                          else "Leave the match")))
         pause.bottom_back = resume
@@ -942,7 +991,16 @@ class PlayWindow:
             return self._painter.paint(self.menu.view())
         solo = self._request is not None and self._request.kind in ("solo", "scenarios")
         self._stepped = self._playing and not (solo and self._pause is not None)
-        if self._stepped:
+        if self._stepped and self._demo is not None:
+            self._stepped = time.perf_counter() >= self._demo_from
+            if self._stepped:
+                _, _, terminated, truncated, _ = self._env.step_with(
+                    self._demo.controls(self._env.snapshot))
+                if terminated or truncated:
+                    # Back to the player's own attempt, after the usual moment.
+                    self._playing = False
+                    self._next_at = time.perf_counter() + BETWEEN_ATTEMPTS_SECONDS
+        elif self._stepped:
             if self._pause is None:
                 read = pad_inputs if self._input_mode is InputMode.ANALOG else pressed_buttons
                 action = read(pygame.key.get_pressed(), pygame.mouse.get_pressed(),
@@ -973,12 +1031,15 @@ class PlayWindow:
         says; in training, while an attempt waits or is over, where the run is and its keys."""
         if self._run is not None:
             run = self._run
+            if self._demo is not None:
+                return "Example   ·   H again   ·   R your turn"
             if self._experiment or self._env.sample()["phase"] == "play" or run.finished:
                 return ""
             place = f"{run.position + 1} of {len(run.order)}"
             if run.program.rounds != 1:
                 place += f", round {run.round + 1}"
-            return f"{place}   ·   R again   ·   N next   ·   P previous   ·   Esc menu"
+            demo = "   ·   H example" if self._demo_scenario() is not None else ""
+            return f"{place}   ·   R again   ·   N next   ·   P previous{demo}   ·   Esc menu"
         if self._host is None:
             return ""
         parts = []

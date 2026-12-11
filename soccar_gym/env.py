@@ -164,7 +164,9 @@ class SoccarEnv(gymnasium.Env):
     ``"shuffle"``, each scenario once in every n seeds in a row, in an order the seeds fix; a
     ``reset`` without a seed plays the one after the last; and ``reset(options={"scenario":
     name or number})`` plays the one it names. So the same seed and actions give the same
-    attempt. The observation ends with :data:`SCENARIO_VALUES` more values, its clock is the
+    attempt. ``reset(options={"attempt_start": ...})`` sets how that one attempt starts, and
+    :meth:`step_with` plays a step with controls in place of an action, which is how a
+    scenario's demonstration is played (:mod:`soccar_gym.scenarios.demos`). The observation ends with :data:`SCENARIO_VALUES` more values, its clock is the
     attempt's, ``info`` and :meth:`sample` say how the attempt goes
     (:data:`SCENARIO_SAMPLE_FIELDS`), and ``info["scenario_events"]`` lists the marks of the
     step.
@@ -363,13 +365,17 @@ class SoccarEnv(gymnasium.Env):
         if self._pack is not None:
             from .scenarios.attempt import attempt_simulation
             place = self._place_of_scenario(seed, options)
+            start = (options or {}).get("attempt_start", self._attempt_start)
+            if start not in ATTEMPT_STARTS:
+                raise ValueError(f"options: attempt_start {start!r}: one of "
+                                 f"{list(ATTEMPT_STARTS)}")
             if self._simulation is not None:
                 self._simulation.close()
             self._scenario_place = place
             self._simulation = attempt_simulation(
                 self._pack.scenarios[self._scenario_index(place)],
                 self._team_size, self._ticks_per_step, (PLAYER,), self.np_random,
-                self._car_bodies, self._chosen_bots, self._attempt_start,
+                self._car_bodies, self._chosen_bots, start,
                 self._countdown_ticks, self._bot_wait_seconds, self._on_bot_failure, recorded)
         else:
             from .simulation import MatchSimulation
@@ -390,14 +396,41 @@ class SoccarEnv(gymnasium.Env):
     def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         if self._lan is not None:
             return self._step_in_lan_match(action)
+        self._check_it_can_step()
+        pad = self._pad(action)
+        self._view.press_ball_cam(pad.ball_cam)
+        return self._step_with(controls_from_pad(pad, self._controller_settings))
+
+    def step_with(self, controls: Controls) -> tuple[np.ndarray, float, bool, bool,
+                                                    dict[str, Any]]:
+        """Play one step with ``controls`` at the player's car, in place of an action's: how a
+        demonstration drives it (:mod:`soccar_gym.scenarios.demos`), with values a digital
+        action cannot hold. What it returns is what :meth:`step` returns.
+
+        :raises ValueError: the match is a LAN match, has ended, or was not reset.
+        """
+        if self._lan is not None:
+            raise ValueError("step_with: a LAN match's server takes each player's controls")
+        self._check_it_can_step()
+        return self._step_with(controls)
+
+    @property
+    def snapshot(self) -> Snapshot | None:
+        """The match as it is after the latest ``reset`` or ``step``: what a demonstration's
+        driver reads. None before the first ``reset``, and in a LAN match before its first
+        frame."""
+        return self._snapshot
+
+    def _check_it_can_step(self) -> None:
         if self._simulation is None:
             raise ValueError("call reset before step")
         if self._simulation.has_ended:
             raise ValueError("the match has ended: call reset")
-        pad = self._pad(action)
-        self._view.press_ball_cam(pad.ball_cam)
+
+    def _step_with(self, controls: Controls) -> tuple[np.ndarray, float, bool, bool,
+                                                     dict[str, Any]]:
         score_before = self._snapshot.match.score
-        self._simulation.step({PLAYER: controls_from_pad(pad, self._controller_settings)})
+        self._simulation.step({PLAYER: controls})
         self._snapshot = self._simulation.snapshot()
         self._view.advance(self._snapshot, self._ticks_per_step / TICKS_PER_SECOND)
         score = self._snapshot.match.score

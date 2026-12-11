@@ -1,34 +1,17 @@
-"""The packs that come with soccar-gym: each scenario can be passed, not by doing nothing, and
-not by the plain way round the mechanic it is there to teach."""
+"""The packs that come with soccar-gym: each scenario has a demonstration, which passes it;
+doing nothing does not, nor does the plain way round the mechanic it is there to teach."""
 
 import pytest
-from scripted import (Aerial, Carry, DodgeShot, DriveAtBall, HalfFlip, Pilot, SpeedFlip,
-                      Wavedash, fly)
+from scripted import Aerial, Carry, DriveAtBall, HalfFlip, Pilot, SpeedFlip, Wavedash, fly
+
+from soccar_gym.env import SoccarEnv
+from soccar_gym.scenarios.demos import analog_action, driver_for
 
 from soccar_gym.controls import NO_CONTROLS
 from soccar_gym.scenarios import PLAYER
 from soccar_gym.scenarios.attempt import attempt_simulation
 from soccar_gym.scenarios.files import BUILT_IN_FOLDER, load_pack
 
-#: The scripted driver that passes a scenario, where it is not the pilot going straight at its
-#: target.
-PILOTS = {
-    "basics/open-goal": lambda: Pilot(aim="shot"),
-    "basics/rolling-ball": lambda: Pilot(aim="shot"),
-    "basics/double-jump": lambda: Pilot(jumps=2),
-    "basics/aerial-shot": lambda: Pilot(aim="shot"),
-    "basics/save": lambda: Pilot(aim="block"),
-    "mechanics/power-shot": DodgeShot,
-    "mechanics/wall-touch": DriveAtBall,
-    "mechanics/half-flip": HalfFlip,
-    "mechanics/fast-aerial": Aerial,
-    "mechanics/wavedash": Wavedash,
-    "mechanics/carry": Carry,
-    "mechanics/catch": Carry,
-    "mechanics/flick": lambda: Carry(flick_at=90),
-    "mechanics/speed-flip": SpeedFlip,
-    "mechanics/kickoff": SpeedFlip,
-}
 #: Ways round a mechanic, which must not pass the scenario that teaches it.
 PLAIN_WAYS = {
     "mechanics/power-shot": {"driving into the ball": DriveAtBall},
@@ -52,9 +35,8 @@ SCENARIOS = [(pack.name, scenario)
 
 @pytest.mark.parametrize("pack, scenario", SCENARIOS,
                          ids=[f"{pack}/{scenario.name}" for pack, scenario in SCENARIOS])
-def test_a_scenario_is_passed_by_the_scripted_pilot_and_failed_by_doing_nothing(pack, scenario):
-    pilot = PILOTS.get(f"{pack}/{scenario.name}", Pilot)()
-    flown = fly(attempt_simulation(scenario, start="now"), pilot).scenario
+def test_a_scenario_is_passed_by_its_demonstration_and_failed_by_doing_nothing(pack, scenario):
+    flown = fly(attempt_simulation(scenario, start="now"), driver_for(scenario)).scenario
     assert flown.outcome == "passed", (flown.reason, flown.seconds, flown.gates_passed)
     idle = attempt_simulation(scenario, start="now")
     while not idle.has_ended:
@@ -70,6 +52,36 @@ def test_a_mechanics_scenario_is_not_passed_the_plain_way(name, way):
     scenario = next(scenario for pack, scenario in SCENARIOS if f"{pack}/{scenario.name}" == name)
     flown = fly(attempt_simulation(scenario, start="now"), PLAIN_WAYS[name][way]()).scenario
     assert flown.outcome == "failed", (flown.reason, flown.seconds)
+
+
+@pytest.mark.parametrize("pack", ["basics", "mechanics"])
+def test_the_demonstrations_pass_through_the_envs_analog_actions_too(pack):
+    env = SoccarEnv(scenario=pack, input_mode="analog", attempt_start="now")
+    for place, scenario in enumerate(env.pack.scenarios):
+        env.reset(seed=place)
+        driver, terminated = driver_for(scenario), False
+        while not terminated:
+            _, reward, terminated, _, info = env.step(analog_action(driver.controls(env.snapshot)))
+        assert (info["scenario"], reward) == (f"{pack}/{scenario.name}", 1.0), \
+            info["scenario_reason"]
+    assert env.action_space.contains(analog_action(driver.controls(env.snapshot)))
+
+
+def test_an_env_steps_with_a_demonstrations_controls_whatever_its_input_mode():
+    env = SoccarEnv(scenario="mechanics/carry")                  # digital: twelve buttons
+    env.reset(seed=0, options={"attempt_start": "now"})
+    assert env.snapshot.scenario.waiting is False               # the option started it
+    driver, terminated = driver_for(env.pack.scenarios[env.pack.index("carry")]), False
+    throttles = set()
+    while not terminated:
+        _, reward, terminated, _, info = env.step_with(driver.controls(env.snapshot))
+        throttles.add(env.sample()["blue1_returned_throttle"])
+    assert reward == 1.0 and info["scenario_outcome"] == "passed"
+    assert throttles - {0.0, 1.0, -1.0}                         # values no button holds
+    with pytest.raises(ValueError, match="the match has ended"):
+        env.step_with(driver.controls(env.snapshot))
+    with pytest.raises(ValueError, match="attempt_start 'soon'"):
+        env.reset(options={"attempt_start": "soon"})
 
 
 def test_the_mechanics_pack_teaches_in_the_order_of_the_ranks():

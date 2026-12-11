@@ -9,6 +9,7 @@ description = "Shooting, jumping, flying through rings, touching the ball in the
 name = "open-goal"
 title = "Open goal"
 instructions = "Drive the ball into the goal"
+demo = { driver = "pilot", aim = "shot" }
 passes = ["goal"]
 time_limit = 8
 
@@ -24,6 +25,7 @@ yaw = 90
 name = "rolling-ball"
 title = "Rolling ball"
 instructions = "The ball rolls across: meet it and score"
+demo = { driver = "pilot", aim = "shot" }
 passes = ["goal"]
 time_limit = 8
 
@@ -40,6 +42,7 @@ yaw = 90
 name = "slalom"
 title = "Slalom"
 instructions = "Drive through the rings, one after the other"
+demo = { driver = "pilot" }
 passes = ["gates"]
 time_limit = 10
 ball = false
@@ -65,6 +68,7 @@ radius = 300
 name = "jump"
 title = "Jump"
 instructions = "Jump through the ring"
+demo = { driver = "pilot" }
 passes = ["gates"]
 time_limit = 6
 ball = false
@@ -82,6 +86,7 @@ radius = 120
 name = "double-jump"
 title = "Double jump"
 instructions = "Jump, and jump again in the air, through the ring"
+demo = { driver = "pilot", jumps = 2 }
 passes = ["gates"]
 time_limit = 6
 ball = false
@@ -99,6 +104,7 @@ radius = 130
 name = "take-off"
 title = "Take off"
 instructions = "Jump, tilt the nose up and boost through the ring"
+demo = { driver = "pilot" }
 passes = ["gates"]
 time_limit = 8
 ball = false
@@ -116,6 +122,7 @@ radius = 260
 name = "fly-the-rings"
 title = "Fly the rings"
 instructions = "Stay in the air through all three rings"
+demo = { driver = "pilot" }
 passes = ["gates"]
 time_limit = 15
 ball = false
@@ -141,6 +148,7 @@ radius = 300
 name = "touch-in-the-air"
 title = "Touch in the air"
 instructions = "Fly up and touch the ball before your wheels come down"
+demo = { driver = "pilot" }
 passes = ["aerial_touch"]
 time_limit = 8
 
@@ -156,6 +164,7 @@ yaw = 90
 name = "aerial-shot"
 title = "Shot from the air"
 instructions = "Hit the ball out of the air into the goal"
+demo = { driver = "pilot", aim = "shot" }
 passes = ["goal"]
 time_limit = 10
 after_time = "until_ball_lands"
@@ -172,6 +181,7 @@ yaw = 90
 name = "save"
 title = "Save"
 instructions = "Keep the ball out of your goal"
+demo = { driver = "pilot", aim = "block" }
 fails = ["conceded"]
 time_limit = 5
 after_time = "pass"

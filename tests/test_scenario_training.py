@@ -197,7 +197,7 @@ _WINDOW = textwrap.dedent("""
     held, told = set(), {}
     pygame.key.get_pressed = lambda: type("Keys", (), {"__getitem__": lambda _, k: k in held})()
     pygame.mouse.get_pressed = lambda *_: ("boost" in held, False, False)
-    play.BETWEEN_ATTEMPTS_SECONDS = 0.0
+    play.BETWEEN_ATTEMPTS_SECONDS = play.DEMO_LEAD_SECONDS = 0.0
 
     def frames(count):
         for _ in range(count):
@@ -222,6 +222,11 @@ _WINDOW = textwrap.dedent("""
     frames(20)
     told["waits"] = (scenario(), window._env.sample()["phase"])
     told["footer"] = window._footer()
+    press(pygame.K_h)
+    told["demo"] = (window._footer(), window._env.sample()["phase"], window._demo is not None)
+    frames(200)
+    told["after_demo"] = (scenario(), window._env.sample()["phase"], len(window._run.results),
+                          window._demo is None)
     held.update({pygame.K_w, "boost"})
     frames(200)
     held.clear()
@@ -242,7 +247,16 @@ _WINDOW = textwrap.dedent("""
     told["esc_quits"] = window._handle(escape)
     if window._pause is not None:
         told["paused"] = [row.label for row in window._pause.view().rows]
-        press(pygame.K_ESCAPE)
+        next(row for row in window._pause.view().rows if row.label == "Show example").accept()
+        frames(3)
+        told["from_the_menu"] = (window._pause is None, window._demo is not None,
+                                 window._env.sample()["phase"])
+        window._handle(escape)
+        told["paused_in_the_example"] = [row.label for row in window._pause.view().rows]
+        next(row for row in window._pause.view().rows
+             if row.label == "Back to my attempt").accept()
+        frames(2)
+        told["back"] = (scenario(), window._env.sample()["phase"], window._demo is None)
     for _ in range(len(pack.scenarios)):
         if window._env is not None and not window._done:
             press(pygame.K_n)
@@ -271,13 +285,22 @@ def window_run(tmp_path, *flags):
 def test_the_window_plays_a_run_and_its_keys_start_over_and_step(tmp_path):
     told = window_run(tmp_path, "--scenario", "basics")
     assert told["waits"] == ["basics/open-goal", "countdown"]
-    assert told["footer"].startswith("1 of 10   ·   R again")
+    assert told["footer"] == "1 of 10   ·   R again   ·   N next   ·   P previous   ·   H example" \
+                              "   ·   Esc menu"
+    # H plays the demonstration, which counts for nothing; then the attempt waits again.
+    assert told["demo"] == ["Example   ·   H again   ·   R your turn", "play", True]
+    assert told["after_demo"] == ["basics/open-goal", "countdown", 0, True]
     assert told["after_a_pass"] == ["basics/rolling-ball", "countdown"]
     assert told["results"] == [["open-goal", "passed"]]
     assert (told["after_n"], told["after_p"]) == ("basics/slalom", "basics/rolling-ball")
     assert told["live"] == ["play", ""]
     assert told["after_r"] == ["basics/rolling-ball", "countdown"]
-    assert told["paused"] == ["Resume", "Leave training", "Quit"]
+    assert told["paused"] == ["Resume", "Show example", "Leave training", "Quit"]
+    # From the pause menu the example plays, the menu gone; paused again, the way back is there.
+    assert told["from_the_menu"] == [True, True, "play"]
+    assert told["paused_in_the_example"] == ["Resume", "Show example", "Back to my attempt",
+                                             "Leave training", "Quit"]
+    assert told["back"] == ["basics/rolling-ball", "countdown", True]
     assert not told["done"] and not told["esc_quits"]
     assert told["summary"] == [["Open goal", "1 of 1 passed   ·   best 1.95 s"], ["Back", ""]]
     kept = Progress(tmp_path / "soccar-gym" / "progress.json")
@@ -289,6 +312,7 @@ def test_in_an_experiment_the_keys_do_nothing_and_the_window_closes_at_the_end(t
     told = window_run(tmp_path, "--scenario", "basics/open-goal", "--experiment",
                       "--results", str(results))
     assert told["waits"] == ["basics/open-goal", "countdown"] and told["footer"] == ""
+    assert told["demo"] == ["", "countdown", False]
     assert told["done"] and told["esc_quits"] and told["results"] == [["open-goal", "passed"]]
     written = json.loads(results.read_text())
     assert written["run"]["results"][0][:2] == ["open-goal", "passed"]

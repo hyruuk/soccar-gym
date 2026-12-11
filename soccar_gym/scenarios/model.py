@@ -222,6 +222,9 @@ class Scenario:
     :ivar pads: whether the boost pads are there to pick up.
     :ivar ball_cam: whether the player's camera starts on ball cam; car cam if not. The
         player's ball cam button switches as ever.
+    :ivar demo: the driver that demonstrates it and the driver's parameters,
+        ``{"driver": "pilot", "aim": "shot"}`` (:mod:`soccar_gym.scenarios.demos`); None for
+        a scenario without a demonstration.
     :raises ValueError: a value that does not make a scenario.
     """
 
@@ -239,6 +242,7 @@ class Scenario:
     unlimited_boost: bool = True
     pads: bool = False
     ball_cam: bool = True
+    demo: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not _NAME.match(self.name):
@@ -290,6 +294,11 @@ class Scenario:
         for name in ("unlimited_boost", "pads", "ball_cam"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{what}: {name} is true or false")
+        if self.demo is not None:
+            if not isinstance(self.demo, Mapping) or not isinstance(self.demo.get("driver"), str):
+                raise ValueError(f"{what}: demo {self.demo!r}: a driver's name, as driver, "
+                                 f"and its parameters")
+            object.__setattr__(self, "demo", MappingProxyType(dict(self.demo)))
 
     @property
     def time_limit_ticks(self) -> int | None:
