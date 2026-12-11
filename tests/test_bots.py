@@ -2,6 +2,7 @@
 the wheel."""
 
 import math
+import platform
 import subprocess
 import sys
 
@@ -9,12 +10,15 @@ import numpy as np
 import pytest
 import RocketSim as rs
 
+from soccar_gym import simulation as simulation_module
 from soccar_gym.bots import BOT_NAMES, make_driver
 from soccar_gym.bots.beast.utility.vec import Vec3, euler_to_rotation
+from soccar_gym.bots.recorded import RecordedDriver
 from soccar_gym.bots.rlbot import (AirState, MatchPhase, ball_prediction, controls_from,
                                    ControllerState, field_info, game_packet)
 from soccar_gym.controls import NO_CONTROLS, Controls
 from soccar_gym.env import SoccarEnv
+from soccar_gym.lan.match_log import snapshot_digest
 from soccar_gym.match import COUNTDOWN_TICKS, TICKS_PER_SECOND, Car, Team
 from soccar_gym.simulation import MatchSimulation
 
@@ -156,6 +160,89 @@ def test_a_1v1_against_beast_replays():
     assert np.array_equal(played(), played())
 
 
+def _played(simulation, steps):
+    """Play ``steps`` steps of a match no client is in. Return each step's digest, and for
+    each car the controls its driver returned and the controls its snapshots show."""
+    digests = []
+    returned = {car: [] for car in simulation.cars}
+    obeyed = {car: [] for car in simulation.cars}
+    for _ in range(steps):
+        simulation.step({})
+        snapshot = simulation.snapshot()
+        digests.append(snapshot_digest(snapshot))
+        for car in simulation.cars:
+            returned[car].append(simulation.returned_controls[car])
+            obeyed[car].append(snapshot.car(car).controls)
+    return digests, returned, obeyed
+
+
+def _replayed(records, steps, seed):
+    """The digests of a 1v1 from ``seed`` in which each car is given its record."""
+    simulation = _simulation({}, seed=seed)
+    for car, record in records.items():
+        simulation.set_driver(car, "recorded", RecordedDriver(record))
+    return _played(simulation, steps)[0]
+
+
+def test_a_match_replays_from_the_controls_its_drivers_returned_without_its_bots(monkeypatch):
+    # Beast scores at step 896, and the chaser gives controls through the pause and the
+    # countdown that follow, which its car does not obey.
+    steps, seed = 1300, 0
+    simulation = _simulation({BLUE: "chaser", ORANGE: "beast"}, seed=seed)
+    assert simulation.returned_controls == {BLUE: NO_CONTROLS, ORANGE: NO_CONTROLS}
+    digests, returned, obeyed = _played(simulation, steps)
+    assert simulation.snapshot().match.score == {Team.BLUE: 0, Team.ORANGE: 1}
+    assert returned[BLUE] != obeyed[BLUE]
+    make = simulation_module.make_driver
+
+    def make_no_beast(name, car, cars):
+        assert name != "beast"
+        return make(name, car, cars)
+
+    monkeypatch.setattr(simulation_module, "make_driver", make_no_beast)
+    assert _replayed(returned, steps, seed) == digests
+    # The controls of the snapshots are what a car obeyed, and the match is not theirs.
+    from_snapshots = _replayed(obeyed, steps, seed)
+    assert from_snapshots[:896] == digests[:896] and from_snapshots != digests
+    # One car from its record, the other's bot playing again: the same match too.
+    assert _replayed({ORANGE: returned[ORANGE]}, steps, seed) == digests
+
+
+def test_a_record_gives_each_steps_controls_and_none_past_its_end():
+    simulation = _simulation({})
+    record = [Controls(throttle=1.0), Controls(steer=-1.0, boost=True)]
+    simulation.set_driver(ORANGE, "recorded", RecordedDriver(record))
+    for controls in record:
+        simulation.step({})
+        assert simulation.returned_controls[ORANGE] == controls
+    with pytest.raises(ValueError, match="the controls of 2 steps: none for step 2"):
+        simulation.step({})
+    with pytest.raises(ValueError, match="blue2: no bot drives it"):
+        simulation.set_driver(Car(Team.BLUE, 2), "recorded", RecordedDriver(record))
+    assert simulation.bots == {BLUE: "chaser", ORANGE: "recorded"}
+
+
+def test_a_clients_controls_are_returned_as_they_were_given():
+    simulation = _simulation({}, client_cars=(BLUE,))
+    given = Controls(throttle=1.0, jump=True)
+    simulation.step({BLUE: given})
+    assert simulation.returned_controls[BLUE] == given
+    assert simulation.snapshot().car(BLUE).controls == NO_CONTROLS     # The countdown.
+    with pytest.raises(ValueError, match="blue1: no bot drives it"):
+        simulation.set_driver(BLUE, "recorded", RecordedDriver([given]))
+
+
+@pytest.mark.skipif(sys.platform != "linux" or platform.machine() != "x86_64",
+                    reason="a match's numbers are pinned for Linux x86_64")
+@pytest.mark.parametrize("bot, digest", [("chaser", "e3143650eac8a54f"),
+                                         ("beast", "4c72b09b022e93dc")])
+def test_each_bot_plays_the_match_it_played_when_its_digest_was_pinned(bot, digest):
+    # A bot that decides differently from one version to the next breaks no replay made from
+    # recorded controls, but it is another opponent: this says when that happens.
+    simulation = _simulation({BLUE: "chaser", ORANGE: bot}, seed=0)
+    assert _played(simulation, 1300)[0][-1] == digest
+
+
 def test_the_env_names_its_bots_and_refuses_ones_it_does_not_have():
     assert SoccarEnv().provenance()["bots"] == {"orange1": "chaser"}
     env = SoccarEnv(team_size=2, bots={"orange2": "beast"})
@@ -172,6 +259,7 @@ import sys
 sys.modules["rlbot_flatbuffers"] = None
 import numpy as np
 from soccar_gym.env import SoccarEnv
+from soccar_gym.lan.match_log import snapshot_digest
 env = SoccarEnv(bots={"orange1": "beast"})
 env.reset(seed=1)
 env.step(np.zeros(env.action_space.shape, np.int8))

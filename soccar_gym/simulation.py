@@ -54,6 +54,11 @@ class MatchSimulation:
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     :ivar car_bodies: each car's body.
     :ivar bots: the name of the bot of each car no client drives.
+    :ivar returned_controls: the controls each car's bot or client gave for the latest step.
+        A match replays from them (:class:`~soccar_gym.bots.recorded.RecordedDriver`), and
+        not from the controls of its snapshots, which are what a car obeyed on a step's last
+        tick: a car obeys nothing once a goal has stopped play or while it is demolished,
+        which can begin on any tick of a step.
     """
 
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,
@@ -82,6 +87,7 @@ class MatchSimulation:
         self._drivers = {car: make_driver(name, car, self.cars)
                          for car, name in self.bots.items()}
         self._pad_spots = self._arena.pad_spots()
+        self.returned_controls: Mapping[Car, Controls] = dict.fromkeys(self.cars, NO_CONTROLS)
         self._step = 0
         self._clear_step_events()
 
@@ -124,6 +130,7 @@ class MatchSimulation:
             raise ValueError(f"controls for {sorted(car.name for car in client_controls)}: "
                              f"clients drive {sorted(car.name for car in self._client_cars)}")
         wanted = {**self._bot_controls(), **client_controls}
+        self.returned_controls = wanted
         self._clear_step_events()
         for _ in range(self._ticks_per_step):
             if self.has_ended:
