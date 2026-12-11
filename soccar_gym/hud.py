@@ -2,8 +2,8 @@
 the boost meter at the bottom right, and the banners in the middle (the kickoff countdown, GO!,
 GOAL!, OVERTIME, the winner, a demolition).
 
-:func:`hud_for` says what the display shows from the state of a match; :class:`HudPainter`
-paints it. The text is set in Russo One (SIL Open Font License, ``fonts/OFL.txt``).
+:func:`hud_for` says what the display shows from the state of a match, and
+:func:`scenario_hud_for` from an attempt at a scenario; :class:`HudPainter` paints it. The text is set in Russo One (SIL Open Font License, ``fonts/OFL.txt``).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 from .match import TICKS_PER_SECOND, Car, MatchState, Phase, Team  # noqa: E402
+from .scenarios.model import ScenarioStatus  # noqa: E402
 
 FONT_FILE = Path(__file__).resolve().parent / "fonts" / "RussoOne-Regular.ttf"
 #: GO! stays up this long after a kickoff goes live.
@@ -31,6 +32,11 @@ OUTLINE = (10, 12, 18)
 BOOST_FILL = (255, 200, 40, 255)
 BOOST_TRACK = (72, 76, 90, 255)
 BOOST_BACKGROUND = (14, 17, 26, 190)
+PASSED, FAILED = (80, 220, 110), (240, 70, 60)
+#: How an attempt's display says why it ended, by the mark that ended it.
+REASONS = {"goal": "Goal", "conceded": "Goal conceded", "touch": "Touched the ball",
+           "aerial_touch": "Touched the ball in the air", "ball_landed": "The ball landed",
+           "landed": "Landed", "gates": "Through every ring", "time": "Out of time"}
 #: The boost ring runs clockwise from the bottom left (225 degrees) over the top to the bottom
 #: right, as Rocket League's does.
 _BOOST_START, _BOOST_SWEEP = 225.0, 270.0
@@ -46,6 +52,11 @@ class Hud:
     :ivar banner: the big text in the middle of the screen, or "".
     :ivar banner_team: the team whose color the banner takes; None for white.
     :ivar caption: the smaller text under the banner, or "".
+    :ivar scores: whether the scores flank the clock; an attempt at a scenario has none.
+    :ivar label: the small text under the clock, or "".
+    :ivar banner_color: the banner's color, over its team's; None for the team's, or white.
+    :ivar banner_size: the height of the banner's text, in pixels of a frame 720 high.
+    :ivar caption_size: the same for the caption.
     """
 
     blue_score: int
@@ -55,6 +66,11 @@ class Hud:
     banner: str = ""
     banner_team: Team | None = None
     caption: str = ""
+    scores: bool = True
+    label: str = ""
+    banner_color: tuple[int, int, int] | None = None
+    banner_size: int = 110
+    caption_size: int = 38
 
 
 def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hud:
@@ -79,6 +95,34 @@ def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hu
         caption = f"Back in {_whole_seconds(match.respawn_ticks_left[car])}"
     return Hud(match.score[Team.BLUE], match.score[Team.ORANGE], clock, boost, banner,
                banner_team, caption)
+
+
+def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float) -> Hud:
+    """The display of an attempt at a scenario: its clock (the time left, or the time played
+    when it has no limit), the rings passed, and in the middle the scenario's title and
+    instructions until it starts, then PASSED or FAILED and why."""
+    scenario = status.scenario
+    if status.ticks_left is None:
+        clock = _minutes(status.ticks // TICKS_PER_SECOND)
+    else:
+        clock = _minutes(_whole_seconds(status.ticks_left))
+    label = scenario.title or scenario.name
+    if scenario.gates:
+        label += f"  {status.gates_passed}/{len(scenario.gates)}"
+    values = dict(scores=False, label=label, caption_size=30)
+    if status.outcome is not None:
+        reason = REASONS.get(status.reason, status.reason)
+        if status.outcome == "passed":
+            return Hud(0, 0, clock, boost, "PASSED", None, f"{reason}  {status.seconds:.2f} s",
+                       banner_color=PASSED, **values)
+        return Hud(0, 0, clock, boost, "FAILED", None, reason, banner_color=FAILED, **values)
+    if status.waiting:
+        if match.phase_ticks_left > 0:
+            return Hud(0, 0, clock, boost, str(_whole_seconds(match.phase_ticks_left)), None,
+                       scenario.instructions, **values)
+        return Hud(0, 0, clock, boost, scenario.title or scenario.name, None,
+                   scenario.instructions, banner_size=64, **values)
+    return Hud(0, 0, clock, boost, **values)
 
 
 def _whole_seconds(ticks: int) -> int:
@@ -156,8 +200,13 @@ class HudPainter:
         left = self.width // 2 - clock_width // 2
         boxes = ((Team.BLUE, left - score_width, score_width, str(hud.blue_score)),
                  (Team.ORANGE, left + clock_width, score_width, str(hud.orange_score)))
-        pygame.draw.rect(surface, CLOCK_BOX, (left, top, clock_width, height))
-        for team, x, width, score in boxes:
+        pygame.draw.rect(surface, CLOCK_BOX, (left, top, clock_width, height),
+                         border_radius=0 if hud.scores else radius)
+        if hud.label:
+            label = self._text(hud.label, 22, WHITE, outlined=True)
+            self._blit_centred(surface, label, (self.width / 2,
+                                                top + height + label.get_height() * 0.62))
+        for team, x, width, score in boxes if hud.scores else ():
             corners = ({"border_top_left_radius": radius, "border_bottom_left_radius": radius}
                        if team is Team.BLUE else
                        {"border_top_right_radius": radius, "border_bottom_right_radius": radius})
@@ -193,11 +242,13 @@ class HudPainter:
 
     def _banner(self, surface: pygame.Surface, hud: Hud) -> None:
         color = WHITE if hud.banner_team is None else TEAM_COLORS[hud.banner_team]
-        banner = self._text(hud.banner, 110, color, outlined=True)
+        if hud.banner_color is not None:
+            color = hud.banner_color
+        banner = self._text(hud.banner, hud.banner_size, color, outlined=True)
         centre_y = self.height * 0.33
         self._blit_centred(surface, banner, (self.width / 2, centre_y))
         if hud.caption:
-            caption = self._text(hud.caption, 38, WHITE, outlined=True)
+            caption = self._text(hud.caption, hud.caption_size, WHITE, outlined=True)
             self._blit_centred(surface, caption, (self.width / 2, centre_y + banner.get_height() / 2
                                                   + caption.get_height() / 2))
 

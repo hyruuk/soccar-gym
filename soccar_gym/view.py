@@ -18,9 +18,9 @@ import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, collision_mesh_files, read_collision_mesh_file
 from .camera import CameraSettings, advance_rig, camera_view, start_rig
-from .hud import Hud, HudPainter, hud_for
+from .hud import Hud, HudPainter, hud_for, scenario_hud_for
 from .match import Car, CarBody, match_car_bodies
-from .renderer import DEMOLITION_SECONDS, CarPose, Demolition, Renderer, Scene
+from .renderer import DEMOLITION_SECONDS, CarPose, Demolition, GateRing, Renderer, Scene
 from .snapshot import Snapshot
 
 
@@ -104,7 +104,7 @@ class SoccarView:
         if seconds > 0:
             car = snapshot.car(self.car)
             self._rig = advance_rig(self._rig, car.position, car.forward, car.is_on_ground,
-                                    snapshot.ball_in_play, self._ball_cam, seconds,
+                                    _looked_at(snapshot), self._ball_cam, seconds,
                                     self._camera_settings)
             self._demolitions = tuple(
                 dataclasses.replace(demolition, seconds=demolition.seconds + seconds)
@@ -122,7 +122,10 @@ class SoccarView:
         """
         if self._snapshot is not None:
             car = self._snapshot.car(self.car)
-            hud = hud_for(self._snapshot.match, car.boost, self.car)
+            if self._snapshot.scenario is not None:
+                hud = scenario_hud_for(self._snapshot.scenario, self._snapshot.match, car.boost)
+            else:
+                hud = hud_for(self._snapshot.match, car.boost, self.car)
             if self._notice is not None:
                 hud = dataclasses.replace(hud, banner=self._notice.banner, banner_team=None,
                                           caption=self._notice.caption)
@@ -177,9 +180,27 @@ class SoccarView:
                              boosting=car.controls.boost and car.boost > 0,
                              body=bodies[car.car])
                      for car in snapshot.cars)
-        camera = camera_view(self._rig, snapshot.car(self.car).position, ball,
+        camera = camera_view(self._rig, snapshot.car(self.car).position, _looked_at(snapshot),
                              self._camera_settings)
         axes = snapshot.ball
         return Scene(camera, None if ball is None else tuple(ball), cars, snapshot.pads_active,
                      (tuple(axes.forward.tolist()), tuple(axes.right.tolist()),
-                      tuple(axes.up.tolist())), self._demolitions)
+                      tuple(axes.up.tolist())), self._demolitions, _gate_rings(snapshot))
+
+
+def _looked_at(snapshot: Snapshot) -> np.ndarray | None:
+    """What ball cam looks at: the ball, or in a scenario without one, the gate to pass next."""
+    status = snapshot.scenario
+    if status is not None and status.scenario.ball is None:
+        return None if status.next_gate is None else np.array(status.next_gate.position)
+    return snapshot.ball_in_play
+
+
+def _gate_rings(snapshot: Snapshot) -> tuple[GateRing, ...]:
+    """The gates of a scenario that are still to pass."""
+    status = snapshot.scenario
+    if status is None:
+        return ()
+    return tuple(GateRing(gate.position, gate.radius, gate.normal, place == status.gates_passed)
+                 for place, gate in enumerate(status.scenario.gates)
+                 if place >= status.gates_passed)

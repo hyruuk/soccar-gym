@@ -56,6 +56,10 @@ SPARK = ((1.00, 0.90, 0.45), (1.00, 0.55, 0.15))
 GOAL_FRAME = {Team.BLUE: (0.55, 0.75, 1.00), Team.ORANGE: (1.00, 0.75, 0.45)}
 PAD_BASE = (0.10, 0.22, 0.12)
 BOOST = {True: (1.00, 0.74, 0.12), False: (1.00, 0.86, 0.36)}
+#: A scenario's gates: the one to pass next, and those after it.
+GATE = {True: (1.00, 0.86, 0.22), False: (0.30, 0.52, 0.78)}
+#: The radius of a gate's tube, as a share of the gate's own.
+_GATE_TUBE = 0.045
 
 _SIDE_WALL_X, _BACK_WALL_Y, _GOAL_BACK_Y, _CEILING_Z = 4096.0, 5120.0, 6000.0, 2048.0
 _GOAL_HALF_WIDTH, _GOAL_HEIGHT, _GOAL_FRAME_SIZE = 896.0, 640.0, 60.0
@@ -279,6 +283,22 @@ class Demolition:
 
 
 @dataclass(frozen=True)
+class GateRing:
+    """A gate of a scenario, drawn as a glowing ring.
+
+    :ivar position: its centre.
+    :ivar radius: the radius of the disc a car has to pass through.
+    :ivar normal: the unit vector the ring faces along.
+    :ivar is_next: whether it is the gate to pass next, which is drawn brighter.
+    """
+
+    position: tuple[float, float, float]
+    radius: float
+    normal: tuple[float, float, float]
+    is_next: bool = False
+
+
+@dataclass(frozen=True)
 class Scene:
     """Everything a frame shows.
 
@@ -286,6 +306,7 @@ class Scene:
     :ivar pads_active: each boost pad, in the renderer's order: whether it can be picked up.
     :ivar ball_axes: the ball's forward, right and up directions, which turn its panels.
     :ivar demolitions: the demolitions still showing.
+    :ivar gates: a scenario's gates still to pass.
     """
 
     camera: Camera
@@ -295,6 +316,7 @@ class Scene:
     ball_axes: tuple[tuple[float, float, float], ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
                                                          (0.0, 0.0, 1.0))
     demolitions: tuple[Demolition, ...] = ()
+    gates: tuple[GateRing, ...] = ()
 
 
 class Renderer:
@@ -373,6 +395,7 @@ class Renderer:
             white = (1.0, 1.0, 1.0)
             self._unit_box = self._vertex_array(_box((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), white))
             self._unit_sphere = self._vertex_array(_sphere(1.0, white, 2))
+            self._unit_ring = self._vertex_array(_ring(_GATE_TUBE, white))
             self._parts = {(team, body): _car_parts(CAR[team], CAR_SHAPES[body])
                            for team in Team for body in CarBody}
             self._cars = {(team, body): self._vertex_array(_car(CAR[team], CAR_SHAPES[body]))
@@ -430,6 +453,11 @@ class Renderer:
                         self._render(self._flames[car.team, car.body], model, _GLOWING)
             for demolition in scene.demolitions:
                 self._draw_parts(demolition, np.array(scene.camera.position))
+            for gate in scene.gates:
+                model = _ring_placement(gate)
+                self._render(self._unit_ring, _FLOORED @ model, _FLAT, (*SHADOW, 1.0))
+                self._render(self._unit_ring, model, _GLOWING,
+                             (*GATE[gate.is_next], 1.0))
             # What glows is added to the frame, behind whatever stands in front of it.
             context.enable(moderngl.BLEND)
             context.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
@@ -795,6 +823,34 @@ def _flame(color, core, shape: CarShape, segments: int = 16) -> np.ndarray:
     corners[inward] = corners[inward][:, ::-1]
     colors = np.where(corners[..., 0:1] > base_x - 1.0, core, color)
     return _flat(corners, colors)
+
+
+def _ring(tube: float, color, segments: int = 48, sides: int = 8) -> np.ndarray:
+    """A ring of radius 1 about the y axis, centred on the origin: a torus whose tube has the
+    radius ``tube``."""
+    around = np.linspace(0.0, 2 * math.pi, segments + 1)
+    across = np.linspace(0.0, 2 * math.pi, sides + 1)
+    reach = np.broadcast_to(1.0 + tube * np.cos(across), (len(around), len(across)))
+    points = np.stack([reach * np.cos(around)[:, None],
+                       np.broadcast_to(tube * np.sin(across), reach.shape),
+                       reach * np.sin(around)[:, None]], axis=2)
+    here, over = points[:-1, :-1], points[:-1, 1:]
+    along, both = points[1:, :-1], points[1:, 1:]
+    corners = np.concatenate([np.stack([here, over, both], 2).reshape(-1, 3, 3),
+                              np.stack([here, both, along], 2).reshape(-1, 3, 3)])
+    return _flat(corners, color)
+
+
+def _ring_placement(gate: GateRing) -> np.ndarray:
+    """From the unit ring to ``gate``: its size, facing and place."""
+    normal = np.array(gate.normal, float)
+    side = np.cross(normal, (0.0, 0.0, 1.0) if abs(normal[2]) < 0.99 else (1.0, 0.0, 0.0))
+    side /= np.linalg.norm(side)
+    matrix = np.eye(4)
+    matrix[:3, 0], matrix[:3, 1], matrix[:3, 2] = side, normal, np.cross(side, normal)
+    matrix[:3, :3] *= gate.radius
+    matrix[:3, 3] = gate.position
+    return matrix
 
 
 def _cylinder(radius: float, height: float, color, segments: int = 24) -> np.ndarray:
