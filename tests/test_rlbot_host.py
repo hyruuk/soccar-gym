@@ -17,6 +17,7 @@ import RocketSim as rs
 
 from soccar_gym.bots.rlbot import controls_from
 from soccar_gym.controls import NO_CONTROLS, Controls
+from soccar_gym.env import SoccarEnv
 from soccar_gym.match import (COUNTDOWN_TICKS, GOAL_PAUSE_TICKS, RESPAWN_TICKS,
                               TICKS_PER_SECOND, Car, CarBody, Team, match_car_bodies,
                               match_cars)
@@ -30,6 +31,7 @@ pytest.importorskip("rlbot")
 import rlbot_fixture_bot as fixture_bot  # noqa: E402
 from soccar_gym.bots import cli, store  # noqa: E402
 from soccar_gym.bots.check import STEP_SECONDS, check  # noqa: E402
+from soccar_gym.bots.registry import resolve  # noqa: E402
 from soccar_gym.bots.rlbot_host import RLBotHost  # noqa: E402
 from soccar_gym.bots.rlbot_launch import BotFailure, HostedBot  # noqa: E402
 from soccar_gym.bots.rlbot_packets import MatchMessages  # noqa: E402
@@ -584,3 +586,131 @@ def test_soccar_bots_check_plays_a_bot_of_the_fetched_pack(tmp_path, capsys):
                           "  60 answers to 60 packets; never touched the ball"]
     assert shown[-1] == "  its folder: 0 files changed"
     assert json.loads((tmp_path / "report.json").read_text())["packets"] == 60
+
+
+# --- A hosted bot named by a spec, in a match and in the env ---
+
+def _bot_toml(folder, agent_id="test/fixture", name="Fixture", command=None, **environment):
+    """A ``bot.toml`` in ``folder``, new, for the fixture bot or for ``command``."""
+    command = f'"{sys.executable}" -B "{FIXTURE_FILE}"' if command is None else command
+    folder.mkdir(parents=True)
+    config = folder / "bot.toml"
+    config.write_text(
+        f"[settings]\nagent_id = '{agent_id}'\nname = '{name}'\n"
+        f"run_command = '{command}'\nrun_command_linux = '{command}'\n"
+        "[settings.environment]\n"
+        + "".join(f"{variable} = '{value}'\n" for variable, value in environment.items()))
+    return config
+
+
+def test_a_spec_names_a_bot_of_the_fetched_pack_by_its_agent_id(tmp_path):
+    tag = store.pinned_release().tag
+    pack = store.pack_path(store.store_path(), store.pinned_release())
+    with pytest.raises(ValueError, match="soccar-bots fetch"):
+        resolve("rlbot:test/fixture")
+    _bot_toml(pack / "Fixture")
+    _bot_toml(pack / "Kilobyte", store.KILOBYTE, "Kilobyte[Champ I]", "bin/GGLBot")
+    bot = resolve("rlbot:test/fixture")
+    assert resolve(f"rlbot:test/fixture@{tag}") == bot and resolve(bot) is bot
+    assert (bot.spec, bot.kind, bot.id, bot.version) == (
+        f"rlbot:test/fixture@{tag}", "rlbot", "test/fixture", tag)
+    assert (bot.licence, bot.deterministic, bot.options) == ("pack default", False, {})
+    assert bot.sha256 == store.folder_digest(pack / "Fixture")
+    assert bot.hosted == HostedBot("test/fixture", "Fixture", False, str(pack / "Fixture"),
+                                   f'"{sys.executable}" -B "{FIXTURE_FILE}"', {})
+    (pack / "Fixture" / "weights.bin").write_bytes(b"other weights")
+    assert resolve("rlbot:test/fixture").sha256 != bot.sha256
+    # Kilobyte is started at a skill, the strongest unless the spec says which.
+    kilobyte = resolve(f"rlbot:{store.KILOBYTE}?skill=7")
+    assert kilobyte.spec == f"rlbot:{store.KILOBYTE}@{tag}?skill=7"
+    assert (kilobyte.options, kilobyte.hosted.name) == ({"skill": "7"}, "Kilobyte[Gold I]")
+    assert kilobyte.hosted.run_command == "bin/GGLBot --skill 7 --no-ui"
+    strongest = resolve(f"rlbot:{store.KILOBYTE}")
+    assert strongest.spec.endswith("?skill=22") and strongest.hosted.name == "Kilobyte"
+    for spec, refusal in (
+            ("rlbot:test/gone", r"no bot with the agent id 'test/gone'. It has "
+                                r"\['SubparNova/KilobyteReduced', 'test/fixture'\]"),
+            ("rlbot:test/fixture@r-1", f"fetches release {tag} of RLBot's pack, not r-1"),
+            ("rlbot:test/fixture?skill=7", r"it takes no option, not \['skill'\]"),
+            (f"rlbot:{store.KILOBYTE}?skill=23", "a whole number from 1 to 22, not '23'"),
+            (f"rlbot:{store.KILOBYTE}?skill=high", "a whole number from 1 to 22, not 'high'"),
+            (f"rlbot:{store.KILOBYTE}?speed=2", r"it takes the options \['skill'\]"),
+            ("rlbot:test/fixture?skill", "option=value pairs")):
+        with pytest.raises(ValueError, match=refusal):
+            resolve(spec)
+
+
+def test_a_spec_names_any_bot_by_the_path_of_its_bot_toml(tmp_path):
+    config = _bot_toml(tmp_path / "bot")
+    bot = resolve(f"file:{config}")
+    assert (bot.spec, bot.kind, bot.id, bot.version) == (
+        f"file:{config}", "file", str(config), None)
+    assert (bot.licence, bot.deterministic) == ("not stated", False)
+    assert bot.sha256 == store.folder_digest(tmp_path / "bot")
+    assert bot.hosted.agent_id == "test/fixture" and bot.hosted.root_dir == str(tmp_path / "bot")
+    (tmp_path / "bot" / "LICENSE").write_text("MIT")
+    assert resolve(f"file:{config}").licence == "bot/LICENSE"
+    for spec, refusal in ((f"file:{tmp_path / 'none.toml'}", "cannot be read as a bot.toml"),
+                          (f"file:{config}?skill=7", "it takes no option"),
+                          (f"file:{tmp_path / 'bot' / 'LICENSE'}", "cannot be read")):
+        with pytest.raises(ValueError, match=refusal):
+            resolve(spec)
+    (tmp_path / "bot" / "other.toml").write_text("[settings]\nname = 'No agent id'\n")
+    with pytest.raises(ValueError, match="its settings give no agent_id"):
+        resolve(f"file:{tmp_path / 'bot' / 'other.toml'}")
+
+
+def _ended(process_ids, seconds=10.0):
+    """Whether every one of the processes has ended, ``seconds`` from now at the latest."""
+    deadline = time.monotonic() + seconds
+    left = set(process_ids)
+    while left and time.monotonic() < deadline:
+        for process_id in list(left):
+            try:
+                os.kill(process_id, 0)
+            except ProcessLookupError:
+                left.discard(process_id)
+        time.sleep(0.05)
+    return not left
+
+
+def test_an_env_plays_a_hosted_bot_whose_program_lives_as_long_as_its_match(tmp_path):
+    config = _bot_toml(tmp_path / "bot", FIXTURE_REPORT=tmp_path / "report.json",
+                       FIXTURE_LIFE=tmp_path / "life.txt")
+    env = SoccarEnv(bots={"orange1": f"file:{config}"})
+    assert env.provenance()["bots"] == {"orange1": f"file:{config}"}
+    assert not (tmp_path / "life.txt").exists()         # No program before a match.
+    action = np.zeros(env.action_space.shape, np.int8)
+    for seed, steps in ((1, 600), (2, 30), (3, 45)):
+        env.reset(seed=seed)
+        for step in range(steps):
+            env.step(action)
+            obeyed = NO_CONTROLS if step < COUNTDOWN_STEPS else _obeyed(step * TICKS_PER_STEP)
+            assert env._simulation.snapshot().car(ORANGE).controls == obeyed
+        # One program at a time: the one before this match's has retired.
+        life = (tmp_path / "life.txt").read_text().split()
+        assert life[::2] == ["start", "end"] * (len(life) // 4) + ["start"]
+    env.close()
+    env.close()
+    life = (tmp_path / "life.txt").read_text().split()
+    events, process_ids = life[::2], [int(process_id) for process_id in life[1::2]]
+    assert events == ["start", "end"] * 3
+    assert process_ids[::2] == process_ids[1::2] and len(set(process_ids)) == 3
+    assert json.loads((tmp_path / "report.json").read_text())["packets"] == 45
+    if os.name != "nt":
+        assert _ended(process_ids)
+
+
+def test_a_match_whose_hosted_bot_does_not_come_fails_with_what_its_program_wrote(tmp_path):
+    config = _bot_toml(tmp_path / "bot", command=f'"{sys.executable}" -c "import sys; '
+                                                 f'print(1 / 3); sys.exit(3)"')
+    env = SoccarEnv(bots={"orange1": f"file:{config}"})
+    with pytest.raises(BotFailure, match=r"(?s)the program of test/fixture ended with exit "
+                                         r"code 3.*test/fixture ends:\n0.3333"):
+        env.reset(seed=1)
+    env.close()
+    simulation = _simulation()
+    with pytest.raises(ValueError, match="no client drives"):
+        MatchSimulation(1, 300 * TICKS_PER_SECOND, TICKS_PER_STEP, (ORANGE,),
+                        np.random.default_rng(0), bots={ORANGE: f"file:{config}"})
+    simulation.close()                                  # A match without hosted bots.

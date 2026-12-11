@@ -1,0 +1,234 @@
+"""Which bot a match's word for it stands for, and the bots of a match at their wheels.
+
+A match names the bot of a car with a spec, a string ``[kind:]id[@version][?option=value]``:
+
+- ``chaser``, ``beast``: the bots this package holds (:data:`~soccar_gym.bots.BOT_NAMES`).
+- ``rlbot:<agent id>``: a bot of RLBot's pack, which ``soccar-bots fetch`` puts on this
+  computer and ``soccar-bots list`` lists, such as ``rlbot:rlgym/nexto``. Its program is
+  started for the match and drives its car through a host that is RLBot's server for it
+  (:mod:`~soccar_gym.bots.rlbot_host`). Kilobyte takes its skill, 1 to 22, as an option:
+  ``rlbot:SubparNova/KilobyteReduced?skill=7``.
+- ``file:<path of a bot.toml>``: any other bot written for RLBot version 5, hosted the same.
+
+:func:`resolve` reads a spec once, when a match is set up, into a :class:`BotDescription`
+that says exactly which bot it is; a spec that names no bot of this computer is refused
+there, not in the middle of a match. :class:`MatchBots` are the drivers of one match's bots.
+The programs of its hosted bots run from when it is made until it is closed.
+
+A hosted bot is another person's program, run with the user's rights: see
+:mod:`~soccar_gym.bots.rlbot_launch` for what it is started with.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import shutil
+import tempfile
+import urllib.parse
+import weakref
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..match import Car, CarBody
+from . import BOT_NAMES, Driver, make_driver, store
+from .rlbot_launch import BotFailure, BotPrograms, HostedBot
+
+#: The kinds of bots a spec can name; a spec that names none is of the first.
+KINDS = ("builtin", "rlbot", "file")
+_NOT_STATED = "not stated"
+
+
+@dataclass(frozen=True)
+class BotDescription:
+    """A bot, as exactly as this computer can say which one it is.
+
+    :ivar spec: the spec that names it in full, with its version and every option.
+    :ivar kind: one of :data:`KINDS`.
+    :ivar id: its name in this package, its agent id in RLBot's pack, or its ``bot.toml``.
+    :ivar version: this package's version, or the release of RLBot's pack; None for a file.
+    :ivar sha256: one SHA-256 for the files of a hosted bot's folder; None for a bot this
+        package holds, which its version says.
+    :ivar licence: its licence, or its licence file in the pack; ``"pack default"`` when the
+        pack gives none for it, and ``"not stated"`` for a file without one.
+    :ivar deterministic: whether it gives the same controls for the same match. No hosted
+        bot is taken to.
+    :ivar options: its options, as the spec gives them.
+    :ivar hosted: its program, when it is hosted.
+    """
+
+    spec: str
+    kind: str
+    id: str
+    version: str | None
+    sha256: str | None
+    licence: str
+    deterministic: bool
+    options: Mapping[str, str] = field(default_factory=dict)
+    hosted: HostedBot | None = None
+
+
+def resolve(spec: str | BotDescription) -> BotDescription:
+    """The bot that ``spec`` names on this computer.
+
+    :raises ValueError: ``spec`` names no bot this computer has, a version it does not have,
+        or an option the bot does not take; or it names a hosted bot where bots cannot be
+        hosted. The message says what there is, and how to get RLBot's pack.
+    """
+    if isinstance(spec, BotDescription):
+        return spec
+    kind, colon, rest = spec.partition(":")
+    if not colon or kind not in KINDS[1:]:
+        kind, rest = KINDS[0], spec
+    rest, _, query = rest.partition("?")
+    try:
+        options = dict(urllib.parse.parse_qsl(query, keep_blank_values=True,
+                                              strict_parsing=bool(query)))
+    except ValueError as error:
+        raise ValueError(f"bot {spec!r}: its options are not option=value pairs joined by "
+                         f"&") from error
+    if kind == "file":
+        return _file_bot(spec, rest, options)
+    bot_id, _, version = rest.partition("@")
+    if kind == "rlbot":
+        return _pack_bot(spec, bot_id, version or None, options)
+    this_version = importlib.metadata.version("soccar-gym")
+    if bot_id not in BOT_NAMES:
+        raise ValueError(
+            f"bot {spec!r} is not one of {list(BOT_NAMES)}, nor rlbot:<agent id>, a bot of "
+            f"RLBot's pack (soccar-bots fetch puts the pack on this computer and soccar-bots "
+            f"list gives its agent ids), nor file:<path of a bot.toml>")
+    if version not in ("", this_version):
+        raise ValueError(f"bot {spec!r}: this soccar-gym is version {this_version}, and "
+                         f"holds its {bot_id}")
+    _no_options(spec, options)
+    return BotDescription(bot_id, kind, bot_id, this_version, None, "MIT", True)
+
+
+def _no_options(spec: str, options: Mapping[str, str], taken: Sequence[str] = ()) -> None:
+    unknown = sorted(set(options) - set(taken))
+    if unknown:
+        raise ValueError(f"bot {spec!r}: it takes "
+                         + (f"the options {list(taken)}" if taken else "no option")
+                         + f", not {unknown}")
+
+
+def _hosting(spec: str) -> None:
+    """:raises ValueError: this computer cannot host a bot."""
+    try:
+        from . import rlbot_host  # noqa: F401
+    except ImportError as error:
+        raise ValueError(f"bot {spec!r}: {error}") from error
+
+
+def _pack_bot(spec: str, agent_id: str, version: str | None,
+              options: Mapping[str, str]) -> BotDescription:
+    _hosting(spec)
+    release = store.pinned_release()
+    if version not in (None, release.tag):
+        raise ValueError(f"bot {spec!r}: this soccar-gym fetches release {release.tag} of "
+                         f"RLBot's pack, not {version}")
+    pack = store.pack_path(store.store_path(), release)
+    try:
+        # The first of the bots that share an agent id, in the listing's order.
+        packed = {bot.agent_id: bot for bot in reversed(store.packed_bots(pack))}
+    except store.StoreError as error:
+        raise ValueError(f"bot {spec!r}: {error}") from error
+    if agent_id not in packed:
+        raise ValueError(f"bot {spec!r}: RLBot's pack in {pack} has no bot with the agent id "
+                         f"{agent_id!r}. It has {sorted(packed, key=str.lower)}")
+    bot = packed[agent_id]
+    arguments, name = (), None
+    if agent_id == store.KILOBYTE:
+        _no_options(spec, options, ("skill",))
+        skill = options.get("skill", str(store.KILOBYTE_SKILLS[1]))
+        try:
+            arguments, name = store.kilobyte_launch(int(skill))
+        except (ValueError, store.StoreError) as error:
+            raise ValueError(f"bot {spec!r}: Kilobyte's skill is a whole number from "
+                             f"{store.KILOBYTE_SKILLS[0]} to {store.KILOBYTE_SKILLS[1]}, not "
+                             f"{skill!r}") from error
+        options = {"skill": str(int(skill))}
+    else:
+        _no_options(spec, options)
+    full = f"rlbot:{agent_id}@{release.tag}" + ("?" + urllib.parse.urlencode(options)
+                                                if options else "")
+    return _hosted_bot(full, "rlbot", agent_id, release.tag, bot, bot.licence, options,
+                       arguments, name)
+
+
+def _file_bot(spec: str, path: str, options: Mapping[str, str]) -> BotDescription:
+    _hosting(spec)
+    _no_options(spec, options)
+    config = Path(path).expanduser().resolve()
+    try:
+        bot = store.read_bot(config)
+    except store.StoreError as error:
+        raise ValueError(f"bot {spec!r}: {error}") from error
+    licence = _NOT_STATED if bot.licence == store.PACK_DEFAULT_LICENCE else bot.licence
+    return _hosted_bot(f"file:{config}", "file", str(config), None, bot, licence, options)
+
+
+def _hosted_bot(spec: str, kind: str, bot_id: str, version: str | None, bot: store.PackedBot,
+                licence: str, options: Mapping[str, str], arguments: Sequence[str] = (),
+                name: str | None = None) -> BotDescription:
+    try:
+        hosted = store.hosted(bot, arguments, name)
+    except store.StoreError as error:
+        raise ValueError(f"bot {spec!r}: {error}") from error
+    return BotDescription(spec, kind, bot_id, version, store.folder_digest(bot.root_dir),
+                          licence, False, dict(options), hosted)
+
+
+class MatchBots:
+    """The bots of one match, each at the wheel of its car.
+
+    The programs of the hosted ones are started, and waited for until each is ready to play.
+    They run until :meth:`close`, which a match's owner calls when the match is over; they
+    are stopped too when this object is let go of, or when Python ends.
+
+    :param bots: the bot of each car a bot drives.
+    :param cars, car_bodies, pad_spots: the match's cars, the body of each, and the boost
+        pads, which a hosted bot is told.
+    :raises BotFailure: the program of a hosted bot did not start or did not come; the
+        message ends with what the programs wrote. None is left running.
+    :ivar drivers: each car's driver.
+    """
+
+    def __init__(self, bots: Mapping[Car, BotDescription], cars: Sequence[Car],
+                 car_bodies: Mapping[Car, CarBody],
+                 pad_spots: Sequence[tuple[tuple[float, float, float], bool]]) -> None:
+        self.drivers: dict[Car, Driver] = {
+            car: make_driver(bot.id, car, cars) for car, bot in bots.items()
+            if bot.hosted is None}
+        self._finalizer = None
+        hosted = {car: bot.hosted for car, bot in bots.items() if bot.hosted is not None}
+        if not hosted:
+            return
+        from .rlbot_host import RLBotHost
+        host = RLBotHost(cars, car_bodies, pad_spots, hosted)
+        folder = Path(tempfile.mkdtemp(prefix="soccar-bots-"))
+        programs = None
+        try:
+            programs = BotPrograms([bot for bot, _ in host.programs], host.port, folder)
+            host.connect(programs.raise_if_exited)
+        except BaseException as error:
+            written = "" if programs is None else programs.quoted_outputs()
+            _close(host, programs, folder)
+            if isinstance(error, BotFailure) and written:
+                raise BotFailure(f"{error}\n{written}") from error
+            raise
+        self._finalizer = weakref.finalize(self, _close, host, programs, folder)
+        self.drivers.update({car: host.driver(car) for car in hosted})
+
+    def close(self) -> None:
+        """Tell the hosted programs that the match is over, and stop what still runs."""
+        if self._finalizer is not None:
+            self._finalizer()
+
+
+def _close(host, programs: BotPrograms | None, folder: Path) -> None:
+    host.close()
+    if programs is not None:
+        programs.stop()
+    shutil.rmtree(folder, ignore_errors=True)

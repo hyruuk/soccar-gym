@@ -4,7 +4,8 @@ It runs as a program of its own, as RLBot's bots do: started with ``RLBOT_SERVER
 ``RLBOT_AGENT_ID`` in its environment, it connects to whatever serves RLBot's protocol there.
 It drives by a rule a test can check (:func:`controls_at`), and writes what it was told and
 what it saw to the JSON file ``FIXTURE_REPORT`` names: once it is initialised, and again when
-it retires.
+it retires. To the file ``FIXTURE_LIFE`` names it adds a line when it is initialised and one
+when it retires, each with its process id.
 
 ``FIXTURE_MODE`` makes it misbehave, from the packet of a frame on: ``leaves:<frame>`` ends
 the program, ``silent:<frame>`` stops answering, ``twice:<frame>`` answers that packet twice,
@@ -49,6 +50,7 @@ class FixtureBot(Bot):
             state_setting=config.enable_state_setting,
             rendering=str(config.enable_rendering))
         self._write_report()
+        _live("start")
 
     def get_output(self, packet: flat.GamePacket) -> flat.ControllerState:
         frame = packet.match_info.frame_num
@@ -83,6 +85,7 @@ class FixtureBot(Bot):
 
     def retire(self) -> None:
         self._write_report()
+        _live("end")
 
     def _write_report(self) -> None:
         _write(self._report)
@@ -105,6 +108,13 @@ def _write(report: dict) -> None:
     if path:
         with open(path, "w", encoding="utf-8") as file:
             json.dump(report, file)
+
+
+def _live(event: str) -> None:
+    path = os.environ.get("FIXTURE_LIFE")
+    if path:
+        with open(path, "a", encoding="utf-8") as file:
+            file.write(f"{event} {os.getpid()}\n")
 
 
 if __name__ == "__main__":

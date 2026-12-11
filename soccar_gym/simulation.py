@@ -17,6 +17,7 @@ import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
 from .bots import DEFAULT_BOT, BotView, Driver, make_driver
+from .bots.registry import BotDescription, MatchBots, resolve
 from .controls import NO_CONTROLS, Controls
 from .engine import KICKOFF_SPOT_COUNT, RESPAWN_SPOT_COUNT, SoccarArena, load_rocketsim
 from .match import (TEAMS, TICKS_PER_SECOND, ArenaChanges, Car, CarBody, Match, Phase, Team,
@@ -47,13 +48,16 @@ class MatchSimulation:
     :param rng: where the kickoff and respawn spots are drawn from.
     :param car_bodies: the body of each car that does not keep its default one
         (:func:`~soccar_gym.match.match_car_bodies`).
-    :param bots: the bot of each car that the scripted chaser does not drive
-        (:data:`~soccar_gym.bots.BOT_NAMES`); a client's car has none.
+    :param bots: the bot of each car that the scripted chaser does not drive, as a spec or
+        as what a spec resolved to (:mod:`~soccar_gym.bots.registry`); a client's car has
+        none. A hosted bot's program is started here and runs until :meth:`close`.
     :raises ValueError: a client car, or a car given a body or a bot, is not one of the
-        match's; a client's car is given a bot; or a bot is not one this package has.
+        match's; a client's car is given a bot; or a spec names no bot of this computer.
+    :raises ~soccar_gym.bots.rlbot_launch.BotFailure: a hosted bot's program did not come.
     :ivar cars: every car, blue's then orange's (:func:`~soccar_gym.match.match_cars`).
     :ivar car_bodies: each car's body.
-    :ivar bots: the name of the bot of each car no client drives.
+    :ivar bots: the spec of the bot of each car no client drives, in full.
+    :ivar bot_descriptions: which bot that is, exactly.
     :ivar returned_controls: the controls each car's bot or client gave for the latest step.
         A match replays from them (:class:`~soccar_gym.bots.recorded.RecordedDriver`), and
         not from the controls of its snapshots, which are what a car obeyed on a step's last
@@ -64,7 +68,7 @@ class MatchSimulation:
     def __init__(self, team_size: int, match_ticks: int, ticks_per_step: int,
                  client_cars: Iterable[Car], rng: np.random.Generator,
                  car_bodies: Mapping[Car, CarBody] | None = None,
-                 bots: Mapping[Car, str] | None = None) -> None:
+                 bots: Mapping[Car, str | BotDescription] | None = None) -> None:
         self._team_size = team_size
         self._ticks_per_step = ticks_per_step
         self._rng = rng
@@ -82,11 +86,13 @@ class MatchSimulation:
         if not set(bots) <= set(self.cars) - self._client_cars:
             raise ValueError(f"bots for {sorted(car.name for car in bots)}: cars of this match "
                              f"that no client drives")
-        self.bots = {car: bots.get(car, DEFAULT_BOT) for car in self.cars
-                     if car not in self._client_cars}
-        self._drivers = {car: make_driver(name, car, self.cars)
-                         for car, name in self.bots.items()}
+        self.bot_descriptions = {car: resolve(bots.get(car, DEFAULT_BOT)) for car in self.cars
+                                 if car not in self._client_cars}
+        self.bots = {car: bot.spec for car, bot in self.bot_descriptions.items()}
         self._pad_spots = self._arena.pad_spots()
+        self._match_bots = MatchBots(self.bot_descriptions, self.cars, self.car_bodies,
+                                     self._pad_spots)
+        self._drivers = dict(self._match_bots.drivers)
         self.returned_controls: Mapping[Car, Controls] = dict.fromkeys(self.cars, NO_CONTROLS)
         self._step = 0
         self._clear_step_events()
@@ -104,8 +110,13 @@ class MatchSimulation:
         if car not in self._client_cars:
             raise ValueError(f"{car.name}: no client drives it")
         self._client_cars -= {car}
+        self.bot_descriptions[car] = resolve(DEFAULT_BOT)
         self.bots[car] = DEFAULT_BOT
         self._drivers[car] = make_driver(DEFAULT_BOT, car, self.cars)
+
+    def close(self) -> None:
+        """End the match's hosted bots' programs. A match without any has nothing to close."""
+        self._match_bots.close()
 
     def set_driver(self, car: Car, name: str, driver: Driver) -> None:
         """Let ``driver``, the bot named ``name``, drive ``car`` from the next step on.

@@ -268,28 +268,60 @@ def packed_bots(pack: Path, platform: str | None = None) -> list[PackedBot]:
     """
     if not pack.is_dir():
         raise StoreError(f"{pack} is not there: soccar-bots fetch puts RLBot's pack in it")
-    system = (platform or platform_name()).split("-")[0]
-    command_key = {"linux": "run_command_linux", "windows": "run_command"}.get(system)
     bots = []
     for folder, _, names in os.walk(pack):
         for name in names:
-            if name != "bot.toml" and not name.endswith(".bot.toml"):
-                continue
-            config = Path(folder) / name
-            try:
-                settings = tomllib.loads(config.read_text(encoding="utf-8")).get("settings")
-            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-                continue
-            if not isinstance(settings, dict) or not settings.get("agent_id"):
-                continue
-            bots.append(PackedBot(
-                str(settings["agent_id"]), str(settings.get("name", "")),
-                bool(settings.get("hivemind", False)),
-                config.parent / str(settings.get("root_dir", "")),
-                str(settings.get(command_key) or "") or None,
-                _environment(settings.get("environment"), system),
-                _licence(config.parent, pack), config))
+            if name == "bot.toml" or name.endswith(".bot.toml"):
+                try:
+                    bots.append(read_bot(Path(folder) / name, pack, platform))
+                except StoreError:
+                    pass                                # Not a bot's file.
     return sorted(bots, key=lambda bot: (bot.agent_id.lower(), bot.name.lower(), bot.config))
+
+
+def read_bot(config: Path, pack: Path | None = None, platform: str | None = None) -> PackedBot:
+    """The bot that the ``bot.toml`` file ``config`` describes.
+
+    :param pack: the folder of the pack it is in; its own folder when None, for a bot that is
+        in no pack. The bot's licence file is looked for up to there.
+    :param platform: the platform whose run command to give; this computer's when None.
+    :raises StoreError: the file cannot be read, or gives no agent id.
+    """
+    system = (platform or platform_name()).split("-")[0]
+    command_key = {"linux": "run_command_linux", "windows": "run_command"}.get(system)
+    try:
+        settings = tomllib.loads(config.read_text(encoding="utf-8")).get("settings")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise StoreError(f"{config} cannot be read as a bot.toml: {error}") from error
+    if not isinstance(settings, dict) or not settings.get("agent_id"):
+        raise StoreError(f"{config} is not a bot's: its settings give no agent_id")
+    return PackedBot(
+        str(settings["agent_id"]), str(settings.get("name", "")),
+        bool(settings.get("hivemind", False)),
+        config.parent / str(settings.get("root_dir", "")),
+        str(settings.get(command_key) or "") or None,
+        _environment(settings.get("environment"), system),
+        _licence(config.parent, config.parent.parent if pack is None else pack), config)
+
+
+def file_digests(folder: Path) -> dict[str, str]:
+    """The SHA-256 of each file in ``folder`` and below, by its path from ``folder``."""
+    digests = {}
+    for parent, _, names in os.walk(folder):
+        for name in names:
+            path = Path(parent) / name
+            with open(path, "rb") as file:
+                digests[path.relative_to(folder).as_posix()] = hashlib.file_digest(
+                    file, "sha256").hexdigest()
+    return digests
+
+
+def folder_digest(folder: Path) -> str:
+    """One SHA-256 for ``folder``: of its files' paths and digests, in the paths' order."""
+    digest = hashlib.sha256()
+    for path, file_digest in sorted(file_digests(folder).items()):
+        digest.update(f"{path}\0{file_digest}\n".encode())
+    return digest.hexdigest()
 
 
 def _environment(table: object, system: str) -> dict[str, str]:

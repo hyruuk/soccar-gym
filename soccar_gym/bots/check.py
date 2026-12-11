@@ -9,8 +9,6 @@ still runs afterwards. A car that no hosted bot drives is the scripted chaser's.
 
 from __future__ import annotations
 
-import hashlib
-import os
 import tempfile
 import time
 from collections.abc import Mapping
@@ -23,6 +21,7 @@ from ..match import TICKS_PER_SECOND, Car, CarBody, Team
 from ..simulation import MatchSimulation, pad_spots
 from .rlbot_host import RLBotHost
 from .rlbot_launch import BotFailure, BotPrograms, HostedBot
+from .store import file_digests
 
 #: The match's regulation time (s), and the physics ticks of one of its steps.
 MATCH_SECONDS = 300
@@ -151,7 +150,7 @@ def check(bots: Mapping[Car, HostedBot], seconds: float | None = 20.0, seed: int
     simulation = MatchSimulation(1, MATCH_SECONDS * TICKS_PER_SECOND, TICKS_PER_STEP, (),
                                  np.random.default_rng(seed), dict.fromkeys(bots, CarBody.OCTANE))
     steps = None if seconds is None else round(seconds / STEP_SECONDS)
-    folders_before = {car: _file_digests(Path(bot.root_dir)) for car, bot in bots.items()}
+    folders_before = {car: file_digests(Path(bot.root_dir)) for car, bot in bots.items()}
     first_touch: dict[Car, float | None] = dict.fromkeys(bots)
     touches = dict.fromkeys(bots, 0)
     with tempfile.TemporaryDirectory(prefix="soccar-bots-") as run_folder, \
@@ -184,21 +183,9 @@ def check(bots: Mapping[Car, HostedBot], seconds: float | None = 20.0, seed: int
         simulation.snapshot().match.score,
         tuple(CarReport(car, bot, host.answers[car], tuple(sorted(host.latencies[car])),
                         first_touch[car], touches[car],
-                        _changed(folders_before[car], _file_digests(Path(bot.root_dir))))
+                        _changed(folders_before[car], file_digests(Path(bot.root_dir))))
               for car, bot in bots.items()),
         left_running)
-
-
-def _file_digests(folder: Path) -> dict[str, str]:
-    """The SHA-256 of each file in ``folder`` and below, by its path from ``folder``."""
-    digests = {}
-    for parent, _, names in os.walk(folder):
-        for name in names:
-            path = Path(parent) / name
-            with open(path, "rb") as file:
-                digests[path.relative_to(folder).as_posix()] = hashlib.file_digest(
-                    file, "sha256").hexdigest()
-    return digests
 
 
 def _changed(before: Mapping[str, str], after: Mapping[str, str]) -> tuple[str, ...]:

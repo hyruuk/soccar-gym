@@ -9,6 +9,10 @@ reads the match (:class:`BotView`) and gives its car's controls.
 - ``"beast"``: Beast from the East, a bot of the RLBot community by NicEastvillage
   (:mod:`soccar_gym.bots.beast`, MIT licence). It dodges into its shots, clears, saves,
   carries the ball and collects boost. It plays for itself: with teammates, it does not rotate.
+
+A match can also name a bot that this package does not hold, one of RLBot's pack or any bot
+written for RLBot, whose program then runs beside the match
+(:mod:`soccar_gym.bots.registry`).
 """
 
 from __future__ import annotations

@@ -1,6 +1,7 @@
 """The bots a match can name: what an RLBot bot reads of a match, and Beast from the East at
 the wheel."""
 
+import importlib.metadata
 import math
 import platform
 import subprocess
@@ -14,6 +15,7 @@ from soccar_gym import simulation as simulation_module
 from soccar_gym.bots import BOT_NAMES, make_driver
 from soccar_gym.bots.beast.utility.vec import Vec3, euler_to_rotation
 from soccar_gym.bots.recorded import RecordedDriver
+from soccar_gym.bots.registry import BotDescription, resolve
 from soccar_gym.bots.rlbot import (AirState, MatchPhase, ball_prediction, controls_from,
                                    ControllerState, field_info, game_packet)
 from soccar_gym.controls import NO_CONTROLS, Controls
@@ -266,7 +268,12 @@ env.step(np.zeros(env.action_space.shape, np.int8))
 try:
     import soccar_gym.bots.rlbot_host
 except ImportError as error:
-    print(error)
+    print("import:", error)
+for spec in ("rlbot:rlgym/nexto", "file:bot.toml"):
+    try:
+        SoccarEnv(bots={"orange1": spec})
+    except ValueError as error:
+        print("spec:", error)
 """
 
 
@@ -274,4 +281,25 @@ def test_a_match_needs_none_of_rlbots_packages_and_the_host_says_which_it_needs(
     result = subprocess.run([sys.executable, "-c", _WITHOUT_RLBOTS_MESSAGES],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert "install soccar-gym[rlbot]" in result.stdout
+    said = result.stdout.splitlines()
+    assert [line.split(":")[0] for line in said] == ["import", "spec", "spec"]
+    assert all("install soccar-gym[rlbot]" in line for line in said)
+    assert said[1].startswith("spec: bots: orange1's bot 'rlbot:rlgym/nexto': hosting RLBot")
+
+
+def test_a_spec_names_a_bot_this_package_holds_at_this_packages_version():
+    version = importlib.metadata.version("soccar-gym")
+    beast = resolve("beast")
+    assert beast == BotDescription("beast", "builtin", "beast", version, None, "MIT", True)
+    assert resolve(f"beast@{version}") == beast and resolve(beast) is beast
+    assert (beast.options, beast.hosted) == ({}, None)
+    for spec, refusal in (("nexto", r"is not one of \['chaser', 'beast'\], nor rlbot:"),
+                          ("nexto", "soccar-bots fetch"),
+                          ("chaser@0.0.1", f"this soccar-gym is version {version}"),
+                          ("chaser?delay=12", "it takes no option, not \\['delay'\\]"),
+                          ("ladder:7", "is not one of")):
+        with pytest.raises(ValueError, match=refusal):
+            resolve(spec)
+    simulation = _simulation({ORANGE: beast})
+    assert simulation.bots == {BLUE: "chaser", ORANGE: "beast"}
+    assert simulation.bot_descriptions == {BLUE: resolve("chaser"), ORANGE: beast}

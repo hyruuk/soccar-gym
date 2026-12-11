@@ -15,7 +15,8 @@ import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
 from .boost_pads import BOOST_PADS
-from .bots import BOT_NAMES, DEFAULT_BOT
+from .bots import DEFAULT_BOT
+from .bots.registry import BotDescription, resolve
 from .camera import CameraSettings
 from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, ControllerSettings, InputMode, Pad,
                        buttons_from_action, controls_from_pad, pad_from_analog, pad_from_buttons)
@@ -68,17 +69,20 @@ def sample_fields(team_size: int) -> tuple[str, ...]:
                                      for name in _CAR_SAMPLE_FIELDS))
 
 
-def _bots(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, str]:
-    """The bot of every car but the agent's, from the ones ``chosen`` by the cars' names."""
+def _bots(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, BotDescription]:
+    """The bot of every car but the agent's, from the specs ``chosen`` by the cars' names."""
     cars = {car.name: car for car in match_cars(team_size) if car != PLAYER}
     chosen = dict(chosen or {})
-    for name, bot in chosen.items():
-        if name not in cars:
-            raise ValueError(f"bots: {name!r} is not a car a bot drives in this match, "
-                             f"{list(cars)}")
-        if bot not in BOT_NAMES:
-            raise ValueError(f"bots: {name}'s bot {bot!r} is not one of {list(BOT_NAMES)}")
-    return {car: chosen.get(name, DEFAULT_BOT) for name, car in cars.items()}
+    bots = {}
+    for name, car in cars.items():
+        try:
+            bots[car] = resolve(chosen.pop(name, DEFAULT_BOT))
+        except ValueError as error:
+            raise ValueError(f"bots: {name}'s {error}") from error
+    if chosen:
+        raise ValueError(f"bots: {next(iter(chosen))!r} is not a car a bot drives in this "
+                         f"match, {list(cars)}")
+    return bots
 
 
 def _car_bodies(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, CarBody]:
@@ -172,12 +176,16 @@ class SoccarEnv(gymnasium.Env):
     :param bots: the bot that drives a car, by the car's name, such as ``{"orange1":
         "beast"}`` (:mod:`soccar_gym.bots`): ``"chaser"``, the scripted one, which drives
         every car left out, or ``"beast"``, Beast from the East, a stronger bot of the RLBot
-        community. The agent's car has none. In a LAN match the chaser drives every bot's car.
+        community. ``"rlbot:<agent id>"`` is a bot of RLBot's pack, which ``soccar-bots
+        fetch`` puts on this computer, and ``"file:<path of a bot.toml>"`` any other bot
+        written for RLBot (:mod:`soccar_gym.bots.registry`): its program, another person's,
+        is started at each ``reset()`` and stopped at the next one and at ``close()``. The
+        agent's car has none. In a LAN match the chaser drives every bot's car.
     :param server: for a LAN match, its server: ``"auto"`` to find the one on the network, or
         ``"HOST"`` or ``"HOST:PORT"``; None, the default, plays on this computer against bots.
     :param seat: in a LAN match, the player's car, such as ``"orange1"``.
     :param seats: in a LAN match, the cars players drive; bots drive the others.
-    :raises ValueError: an argument is out of range.
+    :raises ValueError: an argument is out of range, or a bot is none this computer has.
     :raises RuntimeError: frames are asked for, and no OpenGL 3.3 context opens.
     """
 
@@ -266,6 +274,8 @@ class SoccarEnv(gymnasium.Env):
             self._view.show_notice(_NOTICES_WITHOUT_MATCH[ClientStatus.JOINING])
             return self._observation(), self._info()
         from .simulation import MatchSimulation
+        if self._simulation is not None:
+            self._simulation.close()
         self._simulation = MatchSimulation(self._team_size, self._match_ticks,
                                            self._ticks_per_step, (PLAYER,), self.np_random,
                                            self._car_bodies, self._bots)
@@ -366,7 +376,7 @@ class SoccarEnv(gymnasium.Env):
             "collision_meshes": dict(self._collision_meshes),
             "team_size": self._team_size,
             "car_bodies": {car.name: body.value for car, body in self._car_bodies.items()},
-            "bots": {car.name: name for car, name in self._bots.items()},
+            "bots": {car.name: bot.spec for car, bot in self._bots.items()},
             "ticks_per_second": TICKS_PER_SECOND,
             "ticks_per_step": self._ticks_per_step,
             "gl_renderer": self._view.gl_renderer,
@@ -387,6 +397,8 @@ class SoccarEnv(gymnasium.Env):
         self._view.close()
         if self._lan is not None:
             self._lan.close()
+        if self._simulation is not None:
+            self._simulation.close()
         self._simulation = None
         self._snapshot = None
         self._is_reset = False
