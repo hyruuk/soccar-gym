@@ -24,7 +24,7 @@ LAYER_NORM_EPSILON = 1e-5
 _threads: ThreadpoolController | None = None
 
 
-def _one_thread():
+def one_thread():
     """A context in which numpy's matrix products run on the calling thread alone. A product
     of this size is no faster on several, and OpenBLAS's threads, once woken, each spin on a
     processor for a while: a pass every few milliseconds would keep them all busy, 25 ms of
@@ -143,7 +143,7 @@ class Perceptron:
     def __call__(self, inputs: np.ndarray) -> np.ndarray:
         """What the network gives for ``inputs``, one row an input, in 32-bit floats."""
         values = np.asarray(inputs, dtype=np.float32)
-        with _one_thread():
+        with one_thread():
             return self._pass(values)
 
     def _pass(self, values: np.ndarray) -> np.ndarray:

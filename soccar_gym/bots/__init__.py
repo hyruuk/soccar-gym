@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ..controls import Controls
-from ..match import Car, MatchState
+from ..match import Car, CarBody, MatchState
 
 #: The bots a match can name, and the one that drives a car when it names none.
 BOT_NAMES = ("chaser", "beast")
@@ -51,6 +51,7 @@ class BotView:
         nothing but the arena in its way.
     :ivar physics_tick: the ticks physics has run for, which a countdown holds still; RocketSim
         dates a car's latest ball hit by it (``CarState.ball_hit_info``).
+    :ivar car_bodies: each car's body.
     """
 
     cars: tuple[Car, ...]
@@ -66,6 +67,7 @@ class BotView:
     ticks_per_step: int
     predict_ball: Callable[[int, int], list]
     physics_tick: int
+    car_bodies: Mapping[Car, CarBody]
 
     @property
     def seconds(self) -> float:

@@ -222,8 +222,10 @@ class SoccarEnv(gymnasium.Env):
         computer. ``"rlbot:<agent id>"`` is a bot of RLBot's pack, which ``soccar-bots
         fetch`` puts on this computer, and ``"file:<path of a bot.toml>"`` any other bot
         written for RLBot (:mod:`soccar_gym.bots.registry`): its program, another person's,
-        is started at each ``reset()`` and stopped at the next one and at ``close()``. The
-        agent's car has none. In a LAN match the chaser drives every bot's car.
+        is started at each ``reset()`` and stopped at the next one and at ``close()``.
+        ``"policy:<folder>"`` is a policy trained with RLGym
+        (:mod:`soccar_gym.bots.policies.rlgym_policy`). The agent's car has none. In a LAN
+        match the chaser drives every bot's car.
     :param bot_wait_seconds: how long a step waits for hosted bots' answers. None, the
         default, waits for every answer, which is for matches stepped as fast as they go. A
         match stepped at its own speed, for a person, gives a part of a step's time, such as

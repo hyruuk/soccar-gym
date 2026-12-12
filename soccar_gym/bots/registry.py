@@ -12,6 +12,8 @@ A match names the bot of a car with a spec, a string ``[kind:]id[@version][?opti
   (:mod:`~soccar_gym.bots.rlbot_host`). Kilobyte takes its skill, 1 to 22, as an option:
   ``rlbot:SubparNova/KilobyteReduced?skill=7``.
 - ``file:<path of a bot.toml>``: any other bot written for RLBot version 5, hosted the same.
+- ``policy:<folder>``: a policy trained with RLGym, run inside the match
+  (:mod:`~soccar_gym.bots.policies.rlgym_policy`), which needs the extra ``rlgym``.
 
 :func:`resolve` reads a spec once, when a match is set up, into a :class:`BotDescription`
 that says exactly which bot it is; a spec that names no bot of this computer is refused
@@ -35,12 +37,12 @@ from pathlib import Path
 
 import numpy as np
 
-from ..match import Car, CarBody
+from ..match import Car, CarBody, Team
 from . import BOT_NAMES, DEFAULT_BOT, Driver, make_driver, store
 from .rlbot_launch import BotFailure, BotPrograms, HostedBot
 
 #: The kinds of bots a spec can name; a spec that names none is of the first.
-KINDS = ("builtin", "rlbot", "file")
+KINDS = ("builtin", "rlbot", "file", "policy")
 #: Kilobyte run inside the match (:mod:`soccar_gym.bots.policies.kilobyte`): a bot of this
 #: package once its weights are on the computer, with a ``skill`` option.
 KILOBYTE = "kilobyte"
@@ -53,10 +55,13 @@ class BotDescription:
 
     :ivar spec: the spec that names it in full, with its version and every option.
     :ivar kind: one of :data:`KINDS`.
-    :ivar id: its name in this package, its agent id in RLBot's pack, or its ``bot.toml``.
-    :ivar version: this package's version, or the release of RLBot's pack; None for a file.
-    :ivar sha256: one SHA-256 for the files of a hosted bot's folder; None for a bot this
-        package holds, which its version says.
+    :ivar id: its name in this package, its agent id in RLBot's pack, its ``bot.toml``, or
+        its policy's folder.
+    :ivar version: this package's version, or the release of RLBot's pack; None for a file
+        and for a policy.
+    :ivar sha256: one SHA-256 for the files of a hosted bot's folder, for Kilobyte's weights
+        or for a policy's two files; None for a bot this package holds, which its version
+        says.
     :ivar licence: its licence, or its licence file in the pack; ``"pack default"`` when the
         pack gives none for it, and ``"not stated"`` for a file without one.
     :ivar deterministic: whether it gives the same controls for the same match. No hosted
@@ -97,6 +102,8 @@ def resolve(spec: str | BotDescription) -> BotDescription:
                          f"&") from error
     if kind == "file":
         return _file_bot(spec, rest, options)
+    if kind == "policy":
+        return _policy_bot(spec, rest, options)
     bot_id, _, version = rest.partition("@")
     if kind == "rlbot":
         return _pack_bot(spec, bot_id, version or None, options)
@@ -107,7 +114,8 @@ def resolve(spec: str | BotDescription) -> BotDescription:
         raise ValueError(
             f"bot {spec!r} is not one of {[*BOT_NAMES, KILOBYTE]}, nor rlbot:<agent id>, a bot of "
             f"RLBot's pack (soccar-bots fetch puts the pack on this computer and soccar-bots "
-            f"list gives its agent ids), nor file:<path of a bot.toml>")
+            f"list gives its agent ids), nor file:<path of a bot.toml>, nor policy:<folder of a "
+            f"policy trained with RLGym>")
     if version not in ("", this_version):
         raise ValueError(f"bot {spec!r}: this soccar-gym is version {this_version}, and "
                          f"holds its {bot_id}")
@@ -219,6 +227,22 @@ def _file_bot(spec: str, path: str, options: Mapping[str, str]) -> BotDescriptio
     return _hosted_bot(f"file:{config}", "file", str(config), None, bot, licence, options)
 
 
+def _policy_bot(spec: str, path: str, options: Mapping[str, str]) -> BotDescription:
+    """A policy trained with RLGym, from its folder: read whole, so that what is wrong with
+    it is said here and not in the middle of a match."""
+    from .policies import rlgym_policy
+    _no_options(spec, options)
+    try:
+        policy = rlgym_policy.read_policy(Path(path))
+        rlgym_policy.RLGymPolicyDriver(Car(Team.BLUE, 1), [Car(Team.BLUE, 1)], policy,
+                                       np.random.default_rng(0))
+        digest = rlgym_policy.policy_digest(policy)
+    except ValueError as error:
+        raise ValueError(f"bot {spec!r}: {error}") from error
+    return BotDescription(f"policy:{policy.folder}", "policy", str(policy.folder), None, digest,
+                          policy.licence, True)
+
+
 def _hosted_bot(spec: str, kind: str, bot_id: str, version: str | None, bot: store.PackedBot,
                 licence: str, options: Mapping[str, str], arguments: Sequence[str] = (),
                 name: str | None = None) -> BotDescription:
@@ -242,9 +266,10 @@ class MatchBots:
         pads, which a hosted bot is told.
     :param step_wait_seconds: how long a step waits for the hosted bots' answers, for a
         match played at its own speed; None waits for every answer.
-    :param rng: the match's generator. A bot that draws at random, Kilobyte, is given a
-        generator spawned from it, which takes nothing from the match's own draws: the
-        match is the same again from its seed, and its kickoffs do not depend on its bots.
+    :param rng: the match's generator. A bot that draws at random, Kilobyte or a policy
+        trained with RLGym, is given a generator spawned from it, which takes nothing from
+        the match's own draws: the match is the same again from its seed, and its kickoffs
+        do not depend on its bots.
     :raises BotFailure: the program of a hosted bot did not start or did not come; the
         message ends with what the programs wrote. None is left running.
     :ivar drivers: each car's driver.
@@ -255,21 +280,32 @@ class MatchBots:
                  pad_spots: Sequence[tuple[tuple[float, float, float], bool]],
                  step_wait_seconds: float | None = None,
                  rng: np.random.Generator | None = None) -> None:
+        kilobytes = [car for car in cars if car in bots and bots[car].id == KILOBYTE
+                     and bots[car].kind == KINDS[0]]
+        policies = [car for car in cars if car in bots and bots[car].kind == "policy"]
         self.drivers: dict[Car, Driver] = {
             car: make_driver(bot.id, car, cars) for car, bot in bots.items()
-            if bot.hosted is None and bot.id != KILOBYTE}
-        drawing = [car for car in cars if car in bots and bots[car].id == KILOBYTE
-                   and bots[car].hosted is None]
-        if drawing:
+            if bot.hosted is None and car not in kilobytes and car not in policies}
+        # Kilobyte's cars draw from the first generators spawned, whatever else plays.
+        generators = dict(zip(
+            kilobytes + policies,
+            (np.random.default_rng() if rng is None else rng).spawn(
+                len(kilobytes) + len(policies)), strict=True))
+        if kilobytes:
             from .policies import kilobyte
             folder = store.find_kilobyte_weights(store.store_path())
             if folder is None:
                 raise ValueError("Kilobyte's weights are no longer on this computer")
             policy = kilobyte.network(folder)
-            generators = (np.random.default_rng() if rng is None else rng).spawn(len(drawing))
-            for car, generator in zip(drawing, generators, strict=True):
+            for car in kilobytes:
                 self.drivers[car] = kilobyte.KilobyteDriver(
-                    car, cars, int(bots[car].options["skill"]), policy, generator, pad_spots)
+                    car, cars, int(bots[car].options["skill"]), policy, generators[car],
+                    pad_spots)
+        if policies:
+            from .policies import rlgym_policy
+            for car in policies:
+                self.drivers[car] = rlgym_policy.RLGymPolicyDriver(
+                    car, cars, rlgym_policy.read_policy(Path(bots[car].id)), generators[car])
         self._finalizer = None
         self._host = None
         hosted = {car: bot.hosted for car, bot in bots.items() if bot.hosted is not None}

@@ -239,7 +239,7 @@ class MatchSimulation:
             self._arena.pads_active(), self._arena.pad_cooldowns(), self._pad_spots,
             self._match.state(), {car: self._match.takes_controls(car) for car in self.cars},
             self._step * self._ticks_per_step, TICKS_PER_SECOND, self._ticks_per_step,
-            self._arena.predict_ball, self._arena.tick_count)
+            self._arena.predict_ball, self._arena.tick_count, self.car_bodies)
         controls = {}
         self.bot_events = dict.fromkeys(self._drivers, "")
         for car, driver in list(self._drivers.items()):

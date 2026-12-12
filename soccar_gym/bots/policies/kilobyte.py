@@ -321,7 +321,8 @@ def _car_numbers(car: _CarView, flip: np.ndarray, ball_position: np.ndarray,
 
 
 def observation(me: int, cars: Sequence[_CarView], ball_position: np.ndarray,
-                ball_velocity: np.ndarray, ball_spin: np.ndarray, pads: tuple[np.ndarray, np.ndarray],
+                ball_velocity: np.ndarray, ball_spin: np.ndarray,
+                pads: tuple[np.ndarray, np.ndarray],
                 previous_action: np.ndarray, teammate_slots: Sequence[int],
                 opponent_slots: Sequence[int]) -> np.ndarray:
     """What the policy reads for the car at place ``me`` of ``cars``.

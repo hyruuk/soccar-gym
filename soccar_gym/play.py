@@ -143,8 +143,9 @@ HOST_START_SECONDS = 20.0
 #: How long a step waits for a hosted bot's answer (s): half of a step's time. A bot that has
 #: not answered by then leaves its car on its latest controls for the step.
 BOT_WAIT_SECONDS = 0.008
-#: The kinds of bots that are hosted: other people's, written for RLBot.
-HOSTED_KINDS = KINDS[1:]
+#: The kinds of bots that are not this package's own: those written for RLBot, which are
+#: hosted, and the policies trained with RLGym.
+OTHERS_KINDS = KINDS[1:]
 #: In training, an attempt's end stays up this long before the next attempt starts.
 BETWEEN_ATTEMPTS_SECONDS = 1.5
 #: Training's keys and controller buttons: start the attempt over, the next scenario, the one
@@ -610,9 +611,10 @@ class PlayWindow:
         elif request.kind == "join":
             lan = {"server": request.server, "seats": list(request.seats),
                    "seat": request.seat}
-        # The community's bots were trained in an Octane, and drive one here.
+        # The community's bots and RLGym's policies were trained in an Octane, and drive
+        # one here.
         octanes = {car: "octane" for car, bot in {**named, **bots}.items()
-                   if bot.partition(":")[0] in HOSTED_KINDS
+                   if bot.partition(":")[0] in OTHERS_KINDS
                    or bot.partition("?")[0].partition("@")[0] == KILOBYTE}
         try:
             env = SoccarEnv(render_mode="rgb_array", render_width=size[0],
@@ -1113,7 +1115,8 @@ def parser() -> argparse.ArgumentParser:
                              "fetch, then soccar-bots list) or "
                              "orange1=rlbot:SubparNova/KilobyteReduced?skill=7; give it once "
                              "for each car, or orange1=kilobyte?skill=12 for Kilobyte run "
-                             "inside the match. A car without one gets Kilobyte at skill 7 "
+                             "inside the match, or orange1=policy:FOLDER for a policy trained "
+                             "with RLGym. A car without one gets Kilobyte at skill 7 "
                              "where its weights are (soccar-bots fetch, or soccar-bots fetch "
                              "kilobyte), and the chaser elsewhere. Starts a match at once")
     session = parser.add_argument_group("settings", "the settings file, and experiment mode")
