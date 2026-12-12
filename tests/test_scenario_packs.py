@@ -7,13 +7,14 @@ import pytest
 from scripted import Aerial, Carry, DriveAtBall, HalfFlip, Pilot, SpeedFlip, Wavedash, fly
 
 from soccar_gym.env import SoccarEnv
-from soccar_gym.scenarios.demos import (BotAtTheWheel, Demonstration, analog_action, driver_for,
-                                        make_driver)
+from soccar_gym.scenarios.demos import (BotAtTheWheel, Demonstration, Recorded, analog_action,
+                                        controls_array, driver_for, make_driver, read_take,
+                                        write_takes)
 
 from soccar_gym.controls import NO_CONTROLS
 from soccar_gym.scenarios import PLAYER
 from soccar_gym.scenarios.attempt import attempt_simulation
-from soccar_gym.scenarios.files import BUILT_IN_FOLDER, load_pack
+from soccar_gym.scenarios.files import BUILT_IN_FOLDER, ScenarioFileError, load_pack
 
 #: Ways round a mechanic, which must not pass the scenario that teaches it.
 PLAIN_WAYS = {
@@ -100,6 +101,45 @@ def test_the_env_plays_a_scenarios_example_itself_whatever_the_actions():
     free = SoccarEnv(scenario="free-play")
     with pytest.raises(ValueError, match="demonstrate: scenario free-play has no example"):
         free.reset(options={"demonstrate": True})
+
+
+def test_a_recording_gives_an_attempts_controls_again_and_passes_as_the_attempt_did(tmp_path):
+    scenario = load_pack(BUILT_IN_FOLDER / "mechanics.toml").scenarios[0]
+    driver, steps = driver_for(scenario), []
+    played = attempt_simulation(scenario, start="now")
+    while not played.has_ended:
+        steps.append(driver.controls(played.snapshot()))
+        played.step({PLAYER: steps[-1]})
+    first = played.snapshot().scenario
+    assert first.outcome == "passed"
+    again = Demonstration(scenario, Recorded.of(steps)).play()
+    assert (again.outcome, again.reason, again.seconds) == (first.outcome, first.reason,
+                                                            first.seconds)
+    # In a file, beside others, under a name; a pack names the file from its own folder.
+    file = tmp_path / "examples" / "mine.npz"
+    write_takes(file, {"other": controls_array([NO_CONTROLS] * 3)})
+    write_takes(file, {"flip": controls_array(steps)})
+    assert read_take(file, "other").shape == (3, 8) and len(read_take(file, "flip")) == len(steps)
+    text = (BUILT_IN_FOLDER / "mechanics.toml").read_text()
+    line = next(line for line in text.splitlines() if line.startswith("demo = "))
+    (tmp_path / "mine.toml").write_text(text.replace(
+        line, 'demo = { driver = "recorded", file = "examples/mine.npz", take = "flip", '
+              'by = "me" }', 1))
+    mine = load_pack(tmp_path / "mine.toml").scenarios[0]
+    assert mine.demo["file"] == str(file) and driver_for(mine).by == "me"
+    assert Demonstration(mine).play().seconds == first.seconds
+    # Past its end a recording lets the car go; one that is not there says so when asked.
+    short = Recorded.of(steps[:2])
+    assert [short.controls(None) for _ in range(3)][-1] == NO_CONTROLS
+    with pytest.raises(ValueError, match="the recording 'flop' cannot be read from"):
+        Recorded(str(file), "flop").controls(None)
+    with pytest.raises(ValueError, match="cannot be read from"):
+        Recorded(str(tmp_path / "none.npz"), "flip").controls(None)
+    for named in ('"/etc/passwd"', '"../mine.npz"', "3"):
+        (tmp_path / "bad.toml").write_text(text.replace(
+            line, f'demo = {{ driver = "recorded", file = {named}, take = "flip" }}', 1))
+        with pytest.raises(ScenarioFileError, match="demo: file: a file's path from the pack"):
+            load_pack(tmp_path / "bad.toml")
 
 
 def test_a_built_in_bot_can_be_a_scenarios_example_and_then_drives_the_players_car():

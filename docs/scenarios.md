@@ -227,6 +227,7 @@ A scenario's `demo` names the driver that shows how it is done, with the driver'
 | `carry` | keeps the ball on the roof, through the gates if there are any | `flick_at`: the step it flicks on |
 | `speed_flip` | a speed flip, then at the ball or the next gate | `degrees`: the dodge's angle |
 | `beast` | Beast, the built-in bot, plays the scenario as it plays a match | |
+| `recorded` | gives again, step by step, the controls of an attempt that was played | `file`: a file of recordings, from the pack's folder; `take`: the recording's name in it; `by`: whose attempt it is, shown with the example |
 
 The `pilot` goes by what it sees, so it may well pass a scenario of your own; the others repeat
 fixed steps and fit the starts they were written for. A driver shows that a scenario can be
@@ -271,6 +272,7 @@ of them, decoded. They do not come with soccar-gym; a command fetches them onto 
 ```bash
 soccar-scenarios fetch       # 11 MB from PyPI, checked against a pinned SHA-256
 soccar-scenarios examples    # look for an example of each shot: minutes, on every processor
+soccar-scenarios examples --bots --again   # the same, the community's best bots first
 soccar-scenarios remove      # delete them again
 ```
 
@@ -298,13 +300,26 @@ These packs are not curated, unlike `basics` and `mechanics`:
   recorded a player scoring them. `soccar-scenarios examples` looks for one on your computer.
   It plays each shot with soccar-gym's own drivers, the pilot of `basics`' examples and then
   Beast, its stronger bot, and the first that passes becomes the shot's `demo`, which "Show
-  example" plays. Most shots are made for good players, and a shot neither driver passes
-  stays without an example, as does a goalie's shot that neither saves. On the computer this
-  was measured on, 1,732 of the 5,416 shots got one (1,415 of the 4,642 striker shots, 317
-  of the 774 goalie shots), in 248 of the 295 packs, in about 25 minutes on 24 processors;
-  a pack's screen says which shots have one. The search is done on your
-  computer because a driver's arithmetic differs in its last bits from one CPU to the next,
-  and the attempt with it: an example passes where it was found.
+  example" plays. A shot no driver passes stays without an example, as does a goalie's shot
+  that none saves: an example is always an attempt that passed. A pack's screen says which
+  shots have one.
+- With `--bots`, the community's strongest bots are asked before soccar-gym's drivers: Ripple,
+  Nexto and Dice, where `soccar-bots fetch` got them (`--bot SPEC` names
+  another). They were picked by measurement: of 30 shots that neither the pilot nor Beast
+  passes, Ripple and Nexto pass 21 each and Dice 18; the next of the 15 bots tried passes
+  14. Such a bot is a program of its own and never plays the same twice, so what is kept is
+  the attempt itself: the controls it gave, step by step, in
+  `community-packs/examples/<pack>.npz`, and only if the shot passes again when they are
+  played back (`driver = "recorded"`). "Show example" then needs no bot, and says whose
+  attempt it shows. `--again` searches for every shot, also those that have an example.
+- Measured on one computer (24 processors): without `--bots`, 1,732 of the 5,416 shots got
+  an example (1,415 of the 4,642 striker shots, 317 of the 774 goalie shots), in about 25
+  minutes. With `--bots --again`, 4,825 did (4,144 striker shots, 681 goalie shots): 4,202
+  by Ripple, 411 by Nexto, 182 by Dice, 28 by Beast and 2 by the pilot, in 29 minutes; 173
+  of the 295 packs have one for every shot, and the recordings take 2.9 MB. Of 200 of them
+  drawn at random, all pass again when the env plays them.
+- The search is done on your computer because a driver's arithmetic differs in its last bits
+  from one CPU to the next, and the attempt with it: an example passes where it was found.
 - 64 shots whose ball or car would start outside this arena (packs made for other maps) are
   left out, and the 2 packs that have no other shot with them.
 - Doing nothing passes 383 of the 774 goalie shots (the ball is not in the goal when the time

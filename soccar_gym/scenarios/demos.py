@@ -7,20 +7,26 @@ The play window plays it on a key; an agent's code can play it through
 :meth:`~soccar_gym.env.SoccarEnv.step_with`, or turn its controls into the env's analog
 actions (:func:`analog_action`) for demonstrations to learn from.
 
-There are three kinds. :class:`Pilot` drives or flies at a point, crudely, by what it sees.
+There are four kinds. :class:`Pilot` drives or flies at a point, crudely, by what it sees.
 The scripts (:class:`Script`) do one mechanic by rote from the scenario's own start: a speed flip
 is the same steps every time. And a built-in bot (:data:`BOT_DRIVERS`) plays the scenario as it
 plays a match: it reads the match as bots do, not a snapshot, so the attempt's simulation puts
 it at the player's wheel (:class:`Demonstration`, or the env's ``reset`` option
-``demonstrate``). Each shows that its scenario can be passed, not how well it can be played;
-the tests play every demonstration of soccar-gym's packs and check that it passes.
+``demonstrate``). And a recording (:class:`Recorded`) gives again, step by step, the controls
+of an attempt that passed, kept in a file beside the pack: that is how a bot that is a program
+of its own, which never plays the same twice, shows a scenario. Each shows that its scenario
+can be passed, not how well it can be played; the tests play every demonstration of
+soccar-gym's packs and check that it passes.
 """
 
 from __future__ import annotations
 
 import inspect
 import math
-from collections.abc import Mapping
+import os
+import zipfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -345,6 +351,81 @@ def analog_action(controls: Controls) -> np.ndarray:
                      controls.roll < -0.5, controls.roll > 0.5], np.float32)
 
 
+#: A recording's columns: a step's :class:`~soccar_gym.controls.Controls`, in this order.
+RECORDED_FIELDS = ("throttle", "steer", "pitch", "yaw", "roll", "jump", "boost", "handbrake")
+
+
+class Recorded:
+    """The controls of an attempt that was played, given again step by step:
+    ``demo = { driver = "recorded", file = "examples/pack.npz", take = "shot-05" }``. The
+    attempt has to start as the recorded one did, so the scenario's start must not vary.
+
+    :ivar file: the file of recordings (:func:`write_takes`). In a pack's file it is given
+        relative to that file's folder.
+    :ivar take: the recording's name in the file.
+    :ivar by: who was recorded, to say so; "" if nobody is named.
+    """
+
+    def __init__(self, file: str, take: str, by: str = "") -> None:
+        if not all(isinstance(value, str) for value in (file, take, by)) or not file or not take:
+            raise ValueError("file, take and by are text, and a file and a take are named")
+        self.file, self.take, self.by = file, take, by
+        self._steps: np.ndarray | None = None
+        self._step = 0
+
+    @classmethod
+    def of(cls, steps: Sequence[Controls], by: str = "") -> Recorded:
+        """A recording that is not in a file yet."""
+        recorded = cls("(not in a file)", "(not in a file)", by)
+        recorded._steps = controls_array(steps)
+        return recorded
+
+    def controls(self, snapshot) -> Controls:
+        if self._steps is None:
+            self._steps = read_take(self.file, self.take)
+        if self._step >= len(self._steps):
+            return Controls()                 # Past its end: the car is let go.
+        row = self._steps[self._step]
+        self._step += 1
+        return Controls(*(float(value) for value in row[:5]), *(bool(value) for value in row[5:]))
+
+
+def controls_array(steps: Sequence[Controls]) -> np.ndarray:
+    """``steps`` as a recording: a row a step, a column for each of :data:`RECORDED_FIELDS`."""
+    return np.array([[getattr(controls, name) for name in RECORDED_FIELDS]
+                     for controls in steps], np.float32).reshape(len(steps), len(RECORDED_FIELDS))
+
+
+def read_take(file: str | Path, take: str) -> np.ndarray:
+    """The recording ``take`` of ``file``.
+
+    :raises ValueError: there is no such file, it is not one of recordings, or has no such one.
+    """
+    try:
+        with np.load(file, allow_pickle=False) as takes:
+            steps = takes[take]
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        raise ValueError(f"demo: the recording {take!r} cannot be read from {file}: "
+                         f"{error}") from None
+    if steps.ndim != 2 or steps.shape[1] != len(RECORDED_FIELDS) or steps.dtype.kind != "f":
+        raise ValueError(f"demo: {take!r} of {file} is not a recording of controls")
+    return steps
+
+
+def write_takes(file: str | Path, takes: Mapping[str, np.ndarray]) -> None:
+    """Add ``takes``, recordings by name, to ``file``, in place of those of the same names."""
+    file = Path(file)
+    kept: dict[str, np.ndarray] = {}
+    if file.is_file():
+        with np.load(file, allow_pickle=False) as before:
+            kept = {name: before[name] for name in before.files}
+    kept.update({name: np.asarray(steps, np.float32) for name, steps in takes.items()})
+    file.parent.mkdir(parents=True, exist_ok=True)
+    partial = file.with_name(file.name + ".partial")
+    with open(partial, "wb") as out:
+        np.savez_compressed(out, **kept)
+    os.replace(partial, file)
+
 
 class BotAtTheWheel:
     """A built-in bot as a scenario's example: ``demo = { driver = "beast" }``. The attempt's
@@ -365,7 +446,7 @@ class BotAtTheWheel:
 DRIVERS: Mapping[str, type] = {
     "pilot": Pilot, "drive_at_ball": DriveAtBall, "dodge_shot": DodgeShot,
     "half_flip": HalfFlip, "wavedash": Wavedash, "aerial": Aerial, "carry": Carry,
-    "speed_flip": SpeedFlip,
+    "speed_flip": SpeedFlip, "recorded": Recorded,
 }
 #: The built-in bots a scenario's ``demo`` can name as well, which take no parameters.
 BOT_DRIVERS = ("beast",)
@@ -404,9 +485,11 @@ class Demonstration:
     :raises ValueError: the scenario has no example.
     """
 
-    def __init__(self, scenario: Scenario, **attempt: Any) -> None:
+    def __init__(self, scenario: Scenario, driver: Driver | None = None,
+                 **attempt: Any) -> None:
+        """:param driver: who drives in place of the scenario's own example."""
         from .attempt import attempt_simulation        # RocketSim, which reading a pack needs not.
-        driver = driver_for(scenario)
+        driver = driver_for(scenario) if driver is None else driver
         if driver is None:
             raise ValueError(f"scenario {scenario.name} has no example")
         if isinstance(driver, BotAtTheWheel):

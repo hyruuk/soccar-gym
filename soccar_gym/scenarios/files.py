@@ -204,7 +204,7 @@ def load_pack(path: Path) -> Pack:
         for place, entry in enumerate(entries):
             name = entry.get("name", f"number {place + 1}") if isinstance(entry, dict) else place
             try:
-                scenarios.append(_scenario(entry))
+                scenarios.append(_scenario(entry, path.parent))
             except ValueError as error:
                 message = str(error)
                 prefix = "" if message.startswith(f"scenario {name}") else f"scenario {name}: "
@@ -272,7 +272,7 @@ def _car_start(table: Any, what: str) -> CarStart:
                     table.get("jumped_ago"), table.get("bot"))
 
 
-def _scenario(entry: Any) -> Scenario:
+def _scenario(entry: Any, folder: Path) -> Scenario:
     _only(_table(entry, "a [[scenario]]"), _SCENARIO_KEYS, "a scenario")
     if "name" not in entry:
         raise ValueError("it has no name")
@@ -280,7 +280,16 @@ def _scenario(entry: Any) -> Scenario:
         "name", "title", "instructions", "passes", "fails", "after_time", "boost",
         "unlimited_boost", "pads", "ball_cam", "demo") if key in entry}
     if "demo" in entry:
-        make_driver(_table(entry["demo"], "demo"))      # Refuses a driver there is not.
+        demo = dict(_table(entry["demo"], "demo"))
+        if "file" in demo:
+            # A recording's file is named from the pack's folder, and is in it.
+            named = demo["file"]
+            if (not isinstance(named, str) or not named or Path(named).is_absolute()
+                    or ".." in Path(named).parts):
+                raise ValueError("demo: file: a file's path from the pack's folder, in it")
+            demo["file"] = str(folder / named)
+        make_driver(demo)                               # Refuses a driver there is not.
+        values["demo"] = demo
     if "time_limit" in entry:
         if entry["time_limit"] is True:
             raise ValueError("time_limit: seconds, or false for none")

@@ -14,7 +14,7 @@ import pytest
 from soccar_gym.env import SoccarEnv
 from soccar_gym.scenarios import PLAYER, community
 from soccar_gym.scenarios.cli import main
-from soccar_gym.scenarios.demos import Demonstration
+from soccar_gym.scenarios.demos import Demonstration, read_take
 from soccar_gym.scenarios.files import collections, find, load_pack, pack_files, user_folder
 
 MEMBER = "tools-1.0/data/packs.jsonl.gz"
@@ -249,7 +249,7 @@ def test_an_example_is_looked_for_by_playing_each_shot_and_kept_in_its_file(tmp_
     assert (examples.shots, dict(examples.found)) == (2, {"pilot": 1})
     assert told == ["1 of 1 packs: 1 of 2 shots have an example"]
     assert examples.lines() == ["1 of 2 shots have an example now, 1 by pilot",
-                                "1 have none: neither driver passes them"]
+                                "1 have none: no driver passes them"]
     first, second = load_pack(folder / "easy-ffff.toml").scenarios
     assert (first.demo, second.demo) == ({"driver": "pilot", "aim": "shot"}, None)
     assert load_pack(folder / "mine.toml").scenarios[0].demo is None      # not a fetched pack
@@ -284,6 +284,47 @@ def test_a_goalies_shot_that_only_runs_out_of_time_gets_no_example(tmp_path, mon
     assert (examples.shots, dict(examples.found)) == (1, {})
 
 
+def test_a_bot_that_is_asked_first_leaves_its_passing_attempt_as_a_recording(tmp_path):
+    folder = tmp_path / "packs"
+    community.install([EASY], SOURCE, folder)
+    told = community.add_examples(folder, processes=1, bots=["beast"])
+    assert (told.shots, dict(told.found)) == (2, {"beast": 1})
+    assert told.lines()[1] == "1 have none: no driver passes them"
+    recordings = folder / "examples" / "easy-ffff.npz"
+    first, second = load_pack(folder / "easy-ffff.toml").scenarios
+    assert first.demo == {"driver": "recorded", "file": str(recordings), "take": "shot-01",
+                          "by": "beast"}
+    assert 'file = "examples/easy-ffff.npz"' in (folder / "easy-ffff.toml").read_text()
+    assert second.demo is None
+    # What is kept is the attempt: its controls, a row a step, which pass the shot again.
+    steps = read_take(recordings, "shot-01")
+    assert steps.shape[1] == 8 and steps.dtype == "float32"
+    status = Demonstration(first).play()
+    assert (status.outcome, status.reason) == ("passed", "goal")
+    assert round(status.seconds * 60) == len(steps)             # 60 steps a second
+    # Searching again forgets the examples there are, and their recordings with them.
+    again = community.add_examples(folder, processes=1, again=True)
+    assert (again.shots, dict(again.found)) == (2, {"pilot": 1})
+    assert not recordings.exists()
+    community.add_examples(folder, processes=1, bots=["beast"], again=True)
+    assert recordings.exists() and community.remove(folder) == 1
+    assert not folder.exists()                       # the recordings went with the packs
+    with pytest.raises(ValueError, match="nobody"):
+        community.add_examples(folder, bots=["nobody"])
+
+
+def test_the_command_asks_the_bots_it_is_given_and_the_best_that_were_fetched(capsys,
+                                                                             monkeypatch):
+    assert community.fetched_bots(["beast", "rlbot:no/such"]) == (["beast"], ["rlbot:no/such"])
+    community.install([EASY], SOURCE, community.collection_folder())
+    main(["examples", "--bots", "--bot", "beast", "--processes", "1"])
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0].startswith("Not on this computer, so not asked: rlbot:rolv/ripple/1.1, ")
+    assert printed[-2] == "1 of 2 shots have an example now, 1 by beast"
+    with pytest.raises(SystemExit, match="soccar-scenarios: error: .*nobody"):
+        main(["examples", "--bot", "nobody"])
+
+
 def test_the_drivers_tried_are_the_pilot_then_beast():
     assert community._candidates("Striker") == [{"driver": "pilot", "aim": "shot"},
                                                 {"driver": "beast"}]
@@ -297,4 +338,4 @@ def test_the_command_looks_for_examples(tmp_path, capsys, monkeypatch):
     main(["examples", "--processes", "1"])
     assert capsys.readouterr().out.splitlines()[-2:] == [
         "1 of 2 shots have an example now, 1 by pilot",
-        "1 have none: neither driver passes them"]
+        "1 have none: no driver passes them"]

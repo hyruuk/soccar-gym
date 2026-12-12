@@ -1033,7 +1033,10 @@ class PlayWindow:
         if self._run is not None:
             run = self._run
             if self._demo:
-                return "Example   ·   H again   ·   R your turn"
+                # A recorded example says whose attempt it is.
+                scenario = self._demo_scenario()
+                by = scenario.demo.get("by") if scenario is not None else None
+                return f"Example{f' by {by}' if by else ''}   ·   H again   ·   R your turn"
             if self._experiment or self._env.sample()["phase"] == "play" or run.finished:
                 return ""
             place = f"{run.position + 1} of {len(run.order)}"
