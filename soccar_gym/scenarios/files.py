@@ -53,7 +53,7 @@ import math
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from ..match import Car, Team
@@ -272,6 +272,14 @@ def _car_start(table: Any, what: str) -> CarStart:
                     table.get("jumped_ago"), table.get("bot"))
 
 
+def _stays_inside(named: str) -> bool:
+    """Whether ``named`` is a path that stays in the folder it is taken from, on any system:
+    no root, no drive, no step up, whichever way its slashes lean."""
+    windows, posix = PureWindowsPath(named), PurePosixPath(named.replace("\\", "/"))
+    return bool(named) and not (windows.drive or windows.root or posix.is_absolute()
+                                or ".." in windows.parts or ".." in posix.parts)
+
+
 def _scenario(entry: Any, folder: Path) -> Scenario:
     _only(_table(entry, "a [[scenario]]"), _SCENARIO_KEYS, "a scenario")
     if "name" not in entry:
@@ -284,8 +292,7 @@ def _scenario(entry: Any, folder: Path) -> Scenario:
         if "file" in demo:
             # A recording's file is named from the pack's folder, and is in it.
             named = demo["file"]
-            if (not isinstance(named, str) or not named or Path(named).is_absolute()
-                    or ".." in Path(named).parts):
+            if not isinstance(named, str) or not _stays_inside(named):
                 raise ValueError("demo: file: a file's path from the pack's folder, in it")
             demo["file"] = str(folder / named)
         make_driver(demo)                               # Refuses a driver there is not.

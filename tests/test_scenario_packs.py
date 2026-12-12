@@ -135,7 +135,8 @@ def test_a_recording_gives_an_attempts_controls_again_and_passes_as_the_attempt_
         Recorded(str(file), "flop").controls(None)
     with pytest.raises(ValueError, match="cannot be read from"):
         Recorded(str(tmp_path / "none.npz"), "flip").controls(None)
-    for named in ('"/etc/passwd"', '"../mine.npz"', "3"):
+    for named in ('"/etc/passwd"', '"../mine.npz"', "'C:\\mine.npz'", "'\\mine.npz'",
+                  "'examples\\..\\..\\mine.npz'", '""', "3"):
         (tmp_path / "bad.toml").write_text(text.replace(
             line, f'demo = {{ driver = "recorded", file = {named}, take = "flip" }}', 1))
         with pytest.raises(ScenarioFileError, match="demo: file: a file's path from the pack"):
