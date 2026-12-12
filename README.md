@@ -182,7 +182,7 @@ Wired is best; Wi-Fi works, with occasional hiccups. A player's controls take a 
 
 ## Status
 
-Early. What works today: a whole 1v1, 2v2 or 3v3 match on the homemade arena with scripted bots that take turns at the ball, with Rocket League's match rules, seen from Rocket League's car cam and ball cam with its on-screen display, played with digital or analog controls and the player's own camera and controller settings; matches with other players on a local network; scenarios to train on, for people and agents; the play window; and the Gymnasium env behind them. The arena and the cars are homemade and low-poly. Next, in this order:
+Early. What works today: a whole 1v1, 2v2 or 3v3 match on the homemade arena against bots, from a scripted ball-chaser to a trained policy at 22 skills and the RLBot community's own bots, with Rocket League's match rules, seen from Rocket League's car cam and ball cam with its on-screen display, played with digital or analog controls and the player's own camera and controller settings; matches with other players on a local network, with chosen bots in the other cars; scenarios to train on, for people and agents; training your own agents with RLGym on this arena, and playing them as bots; the play window; and the Gymnasium env behind them. The arena and the cars are homemade and low-poly. Next, in this order:
 
 1. The real arena, from collision meshes dumped from a Rocket League install.
 
@@ -268,6 +268,17 @@ That is the contract while every bot is deterministic, as `chaser` and `beast` a
 ## The bots
 
 A bot drives every car the agent does not. A match names each car's bot with `bots`; a car it leaves out gets the chaser.
+
+| Bot | What it is | Runs | Linux x86_64 | Windows | macOS (Apple Silicon) | LAN server | Licence | A match replays from |
+|---|---|---|---|---|---|---|---|---|
+| `chaser` | scripted, this package's | inside the match | yes | yes | yes | yes | MIT | seed and actions |
+| `beast` | scripted, from RLBot's community | inside the match | yes | yes | yes | yes | MIT | seed and actions |
+| `kilobyte?skill=N` | trained policy, 22 skills; its weights are fetched (17 MB) | inside the match | yes | yes | yes | yes | MIT | seed and actions, on one computer |
+| `policy:<folder>` | your own policy, trained with RLGym (extra `rlgym`) | inside the match | yes | yes | yes | yes | yours | seed and actions, on one computer |
+| `rlbot:<agent id>` | a bot of RLBot's pack, unmodified (extra `rlbot`; the pack is fetched, 1.2 GB) | as a program beside the match | yes | yes | no | no | each its own, listed by `soccar-bots list` | seed, actions and the bots' returned controls |
+| `file:<bot.toml>` | any bot written for RLBot version 5 | as a program beside the match | yes | yes | no | no | its own | seed, actions and the bots' returned controls |
+
+Each is described below; `provenance()` and a LAN server's log say exactly which bot drove each car.
 
 - `chaser`: this package's scripted bot. A team's chasers take turns at the ball: the nearest goes for it, aiming a little behind it so that the touch sends it toward the goal, and the others wait in line between the ball and their own goal. It jumps only to come free.
 - `beast`: [Beast from the East](https://github.com/NicEastvillage/RLBot-Beast) by NicEastvillage, a bot written for [RLBot](https://rlbot.org), the framework the community's Rocket League bots run on. It dodges into its shots, clears, saves, carries the ball, collects boost and takes kickoffs. Its README says it beats Rocket League's own All-Star bot. In ten 2-minute 1v1 matches here it beat the chaser 46 goals to 10. It plays for itself, so as a teammate it does not rotate. Its code is in `soccar_gym/bots/beast/` under its MIT licence, unchanged but for its imports (`NOTICE.md` there).
