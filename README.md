@@ -1,6 +1,6 @@
 # soccar-gym
 
-Rocket League-style soccar to play against bots on your own computer, 1v1, 2v2 or 3v3, and the same game as a [Gymnasium](https://gymnasium.farama.org) env for AI agents, so that a person and a model play exactly the same game. It runs on [RocketSim](https://github.com/ZealanL/RocketSim), a simulation of Rocket League's physics, on a homemade arena: nothing from Rocket League itself is needed. It is made for [fmri-gym](https://github.com/tomov/fmri-gym), which runs games for people to play in an MRI scanner.
+Soccar game to play against bots on your own computer, 1v1, 2v2 or 3v3, and the same game as a [Gymnasium](https://gymnasium.farama.org) env for AI agents, so that a person and a model play exactly the same game. It runs on [RocketSim](https://github.com/ZealanL/RocketSim), a simulation of Rocket League's physics, on a homemade arena: nothing from Rocket League itself is needed. It is made for [fmri-gym](https://github.com/tomov/fmri-gym), which runs games for people to play in an MRI scanner.
 
 ![The kickoff countdown, on ball cam](docs/screenshots/kickoff.png)
 ![Chasing the ball, the orange bot on the right](docs/screenshots/chasing-the-ball.png)
