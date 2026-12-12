@@ -199,6 +199,7 @@ class Room:
         self.voided_tokens: list[bytes] = []
         self._setup_host = ""
         self._simulation: MatchSimulation | None = None
+        self._is_cold = False
         self._snapshot_bytes = b""
         self._snapshot: Snapshot | None = None
         self._log: MatchLog | None = None
@@ -354,6 +355,9 @@ class Room:
             return
         if self.status in _MATCH_RUNNING:
             self._notice_silence(now)
+        if self.status is RoomStatus.LOBBY and self._is_cold:
+            self._is_cold = False
+            self._simulation.warm_up()
         if self.status is RoomStatus.LOBBY and all(
                 seat.token is not None and seat.is_ready for seat in self.seats.values()):
             self._start_match(now)
@@ -445,9 +449,10 @@ class Room:
             np.random.default_rng(self.seed),
             bots={car: self.bots[car.name] for car in self.setup.cars
                   if car not in self.setup.seat_cars and car.name in self.bots})
-        if "beast" in self._simulation.bots.values():
-            # In the lobby, not in the first kickoff, where every player would wait for it.
-            self._simulation.warm_up()
+        # Beast's ball predictor takes most of a second to build. In the lobby's next step: not
+        # here, where a client waits for the answer to its join, nor in the first kickoff,
+        # where every player would wait for it.
+        self._is_cold = "beast" in self._simulation.bots.values()
         self._set_snapshot(self._simulation.snapshot())
         self.status, self.match_id = RoomStatus.LOBBY, 0
         for seat in self.seats.values():

@@ -10,13 +10,13 @@ import pytest
 
 from soccar_gym.bots import registry, store
 from soccar_gym.controls import NO_CONTROLS, Controls
-from soccar_gym.lan.match_log import replay_match
+from soccar_gym.lan.match_log import replay_match, snapshot_digest
 from soccar_gym.lan.protocol import (TICKS_PER_STEP, ControlsEntry, ControlsMessage,
                                         JoinRequest, Refusal, RoomStatus, Setup, Welcome)
 from soccar_gym.lan.room import (QUEUE_BURST, QUEUE_DEEP_STEPS, QUEUE_TARGET,
                                     RESUME_SECONDS, SILENCE_SECONDS, ControlsQueue, Room)
 from soccar_gym.match import TICKS_PER_SECOND, Car, Phase, Team
-from soccar_gym.simulation import load_homemade_arena
+from soccar_gym.simulation import MatchSimulation, load_homemade_arena
 
 VERSION, MESHES = "test", load_homemade_arena()
 #: Where this computer keeps fetched bots, read before a test's own store takes its place.
@@ -370,6 +370,28 @@ def test_a_log_of_format_1_still_replays_with_the_chaser_at_its_bots_wheels(tmp_
     old.write_text("".join(json.dumps(line) + "\n" for line in lines))
     with pytest.raises(ValueError, match="not a match log of format 1 or 2"):
         replay_match(old)
+
+
+@pytest.mark.parametrize("bot, built", [("beast", ["lobby"]), ("chaser", [])])
+def test_beasts_ball_predictor_is_built_in_the_lobby_after_the_join_is_answered(
+        tmp_path, monkeypatch, bot, built):
+    lab = Lab(tmp_path, bots={"orange1": bot})
+    seen = []
+    real = MatchSimulation.warm_up
+
+    def watched(self):
+        seen.append(lab.room.status.value)
+        real(self)
+
+    monkeypatch.setattr(MatchSimulation, "warm_up", watched)
+    blue = lab.join("blue1", setup=Setup(1, ("blue1",), 20))
+    assert seen == []                                     # The join is answered first.
+    digest = snapshot_digest(lab.room._snapshot)
+    lab.step(blue)
+    assert seen == built and snapshot_digest(lab.room._simulation.snapshot()) == digest
+    lab.room.ready(blue.token, lab.clock.now)
+    lab.step(blue, steps=240)                             # Into the first kickoff and past it.
+    assert lab.room.status is RoomStatus.PLAYING and seen == built
 
 
 def test_a_room_is_given_only_bots_that_run_inside_the_match(tmp_path):
