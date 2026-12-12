@@ -91,6 +91,25 @@ def adjust(menu, label, command):
     menu.command(command)
 
 
+def bot_rows(menu):
+    """The labels of the rows that choose a car's bot."""
+    return [row.label for row in menu.view().rows
+            if row.selectable and row.label.endswith(" bot")]
+
+
+def test_a_computer_without_rlbots_package_is_told_how_to_get_kilobyte(saved, monkeypatch):
+    # As on a Mac, where the package that hosts RLBot's programs has no wheel.
+    monkeypatch.setattr("soccar_gym.menu.importlib.util.find_spec", lambda name: None)
+    menu = make_menu(saved)
+    choose(menu, "Play against bots")
+    assert [row.label for row in menu.view().rows if not row.selectable] == [
+        "soccar-bots fetch kilobyte adds Kilobyte, a trained bot"]
+    assert bot_rows(menu) == ["orange1 bot"] and value(menu, "orange1 bot") == "chaser"
+    adjust(menu, "orange1 bot", Command.RIGHT)
+    adjust(menu, "orange1 bot", Command.RIGHT)
+    assert value(menu, "orange1 bot") == "chaser"         # The chaser and Beast, no other.
+
+
 def test_each_car_a_bot_drives_has_its_own_bot_which_is_saved(saved):
     menu = make_menu(saved)
     choose(menu, "Play against bots")
@@ -101,7 +120,7 @@ def test_each_car_a_bot_drives_has_its_own_bot_which_is_saved(saved):
     assert value(menu, "orange1 bot") == "beast" and saved[-1].bots == {"orange1": "beast"}
     assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", "beast"),))
     adjust(menu, "Team size", Command.RIGHT)
-    assert [row.label for row in menu.view().rows if row.label.endswith(" bot")] == [
+    assert bot_rows(menu) == [
         "orange1 bot", "orange2 bot", "blue2 bot"]
     adjust(menu, "blue2 bot", Command.RIGHT)
     adjust(menu, "orange1 bot", Command.LEFT)             # Back to the chaser: nothing to keep.
@@ -213,7 +232,7 @@ def test_hosting_takes_the_players_and_the_hosts_car(saved):
     menu.command(Command.RIGHT)
     assert choose(menu, "Start hosting") == Request("host", 1, 300.0,
                                                     seats=("blue1", "orange1"), seat="orange1")
-    assert not [row.label for row in menu.view().rows if row.label.endswith(" bot")]
+    assert not bot_rows(menu)
 
 
 def test_hosting_offers_a_bot_for_each_car_no_player_has_among_those_a_server_plays(saved):
@@ -236,7 +255,7 @@ def test_hosting_offers_a_bot_for_each_car_no_player_has_among_those_a_server_pl
     assert offered == ["beast", "chaser", "beast"]        # None of RLBot's programs.
     assert saved[-1].bots == {"blue2": "beast", "orange2": "beast"}
     adjust(menu, "Players", Command.LEFT)                 # One player: orange1 is a bot's too.
-    assert [row.label for row in menu.view().rows if row.label.endswith(" bot")] == [
+    assert bot_rows(menu) == [
         "orange1 bot", "orange2 bot", "blue2 bot"]
     assert choose(menu, "Start hosting") == Request(
         "host", 2, 300.0, seats=("blue1",), seat="blue1",

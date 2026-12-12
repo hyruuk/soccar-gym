@@ -32,6 +32,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run pytest
       - name: RLGym on this arena and its policies as bots, with the extra and its numpy 1.26
+        # Its own environment: its result holds after a failure above.
+        if: ${{ !cancelled() }}
         run: uv run --isolated --no-dev --extra rlgym --group rlgym-tests pytest tests/test_rlgym.py tests/test_rlgym_policy.py
       - name: The play command installs and starts, as the README's get-started gives it
         run: uvx --from . soccar-play --help
