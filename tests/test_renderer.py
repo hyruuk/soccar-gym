@@ -209,6 +209,41 @@ def test_a_boosting_car_trails_a_flame(renderer):
     assert (still != boosting).any(axis=2).sum() > 50
 
 
+def test_a_supersonic_car_trails_streaks_from_its_back_wheels(renderer):
+    def car(supersonic):
+        return CarPose(Team.BLUE, (0.0, -1100.0, 17.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0),
+                       (0.0, 0.0, 1.0), supersonic=supersonic)
+
+    slower = renderer.draw(Scene(CAMERA, None, (car(False),), NO_PADS))
+    supersonic = renderer.draw(Scene(CAMERA, None, (car(True),), NO_PADS))
+    brighter = (supersonic.astype(int) - slower).sum(axis=2)
+    assert (brighter > 60).sum() > 50 and (brighter < 0).sum() == 0     # light is added
+    # Two streaks, one each side of the car's middle, behind it: nearer the camera, so lower.
+    rows, columns = np.nonzero(brighter > 60)
+    assert (columns < WIDTH // 2 - 2).any() and (columns > WIDTH // 2 + 2).any()
+    car_rows = np.nonzero((slower != renderer.draw(Scene(CAMERA, None, (), NO_PADS)))
+                          .any(axis=2))[0]
+    assert rows.max() > car_rows.max()
+
+
+def test_the_goal_frames_are_painted_on_the_wall_and_stand_out_of_it_nowhere():
+    from soccar_gym.arena_geometry import SoccarArenaDimensions
+    from soccar_gym.renderer import _goal_frames
+    arena = SoccarArenaDimensions()
+    positions, normals = _goal_frames()[:, :3], _goal_frames()[:, 3:6]
+    # All of it lies on one plane a goal, a hair off the back wall, and faces the field.
+    assert set(np.round(np.abs(positions[:, 1]), 3)) == {arena.back_wall_y - 2.0}
+    assert (normals[:, 1] * np.sign(positions[:, 1]) == -1.0).all()
+    # None of it is in the goal's mouth, where a ball goes through: it is beside the posts,
+    # over the crossbar, or in a round top corner.
+    x, z = np.abs(positions[:, 0]), positions[:, 2]
+    corner = arena.goal_rounding_radius + arena.goal_edge_bevel
+    in_the_open_mouth = ((x < arena.goal_mouth_half_width - corner - 0.01)
+                         & (z < arena.goal_mouth_height - 0.01)) | (
+        (x < arena.goal_mouth_half_width - 0.01) & (z < arena.goal_mouth_height - corner - 0.01))
+    assert not in_the_open_mouth.any()
+
+
 def test_a_ball_in_the_air_casts_a_shadow_on_the_floor(renderer):
     changed, frame = _drawn(renderer, ball=(0.0, -900.0, 600.0))
     empty = renderer.draw(Scene(CAMERA, None, (), NO_PADS))

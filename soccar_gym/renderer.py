@@ -24,7 +24,7 @@ from typing import Any, TypeVar
 import moderngl
 import numpy as np
 
-from .arena_geometry import TriangleMesh
+from .arena_geometry import SoccarArenaDimensions, TriangleMesh
 from .camera import Camera
 from .match import CarBody, Team
 
@@ -51,6 +51,7 @@ BALL_PANEL = (0.55, 0.57, 0.62)
 SHADOW = (0.06, 0.15, 0.08)
 FLAME = {Team.BLUE: (0.45, 0.78, 1.00), Team.ORANGE: (1.00, 0.58, 0.16)}
 FLAME_CORE = (1.00, 0.97, 0.88)
+STREAK = (0.80, 0.90, 1.00)
 FIREBALL = ((1.00, 0.93, 0.72), (1.00, 0.50, 0.10))
 SPARK = ((1.00, 0.90, 0.45), (1.00, 0.55, 0.15))
 GOAL_FRAME = {Team.BLUE: (0.55, 0.75, 1.00), Team.ORANGE: (1.00, 0.75, 0.45)}
@@ -214,6 +215,7 @@ class CarPose:
     :ivar forward, right, up: its directions, as RocketSim gives them.
     :ivar visible: False while it is demolished.
     :ivar boosting: whether it is boosting, which shows as a flame behind it.
+    :ivar supersonic: whether it is supersonic, which shows as streaks behind its back wheels.
     """
 
     team: Team
@@ -224,6 +226,7 @@ class CarPose:
     visible: bool = True
     boosting: bool = False
     body: CarBody = CarBody.OCTANE
+    supersonic: bool = False
 
 
 @dataclass(frozen=True)
@@ -403,6 +406,8 @@ class Renderer:
             self._flames = {(team, body): self._vertex_array(_flame(FLAME[team], FLAME_CORE,
                                                                     CAR_SHAPES[body]))
                             for team in Team for body in CarBody}
+            self._streaks = {body: self._vertex_array(_streaks(CAR_SHAPES[body]))
+                             for body in CarBody}
             self._pad_bases = {big: self._vertex_array(_cylinder(radius, 3.0, PAD_BASE))
                                for big, radius in ((True, 130.0), (False, 75.0))}
             self._pad_boosts = {True: self._vertex_array(_sphere(45.0, BOOST[True], 2)),
@@ -462,6 +467,10 @@ class Renderer:
             context.enable(moderngl.BLEND)
             context.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
             self._framebuffer.depth_mask = False
+            for car in scene.cars:
+                if car.visible and car.supersonic:
+                    self._render(self._streaks[car.body], _placement(
+                        car.position, car.forward, car.right, car.up), _GLOWING)
             for demolition in scene.demolitions:
                 self._draw_fire(demolition)
             self._framebuffer.depth_mask = True
@@ -689,17 +698,42 @@ def _arena_vertices(meshes: Sequence[TriangleMesh]) -> np.ndarray:
 
 
 def _goal_frames() -> np.ndarray:
-    """Each goal's posts and crossbar: boxes just behind the back wall's face, so that only
-    their halves inside the goal mouth show."""
+    """Each goal's posts and crossbar, painted on the back wall around the goal's mouth: a
+    band on the wall's face, where the wall is, since nothing stands out of the wall there
+    for a ball or a car to hit. The band follows the mouth's round top corners."""
+    arena = SoccarArenaDimensions()
+    post, top, band = arena.goal_mouth_half_width, arena.goal_mouth_height, _GOAL_FRAME_SIZE
+    radius = arena.goal_rounding_radius + arena.goal_edge_bevel
+    turn = np.linspace(0.0, math.pi / 2, 9)
+    # In the wall's plane, as (x, z), for the post on the right: the band's quads, corner and
+    # two edges, and the wall between the round corner and the band's inner corner.
+    quads = [((post, 0.0), (band, 0.0), (0.0, top + band)),
+             ((-post, top), (2 * post, 0.0), (0.0, band))]
+    arc = np.stack([post - radius + radius * np.cos(turn), top - radius + radius * np.sin(turn)],
+                   1)
+    fans = [((post, top), tuple(arc[step]), tuple(arc[step + 1])) for step in range(len(turn) - 1)]
     parts = []
-    size = _GOAL_FRAME_SIZE
     for team, side in ((Team.BLUE, -1.0), (Team.ORANGE, 1.0)):
-        y = side * (_BACK_WALL_Y + 1.0 + size / 2)
-        for x in (-_GOAL_HALF_WIDTH, _GOAL_HALF_WIDTH):
-            parts.append(_box((x, y, (_GOAL_HEIGHT + size / 2) / 2),
-                              (size, size, _GOAL_HEIGHT + size / 2), GOAL_FRAME[team]))
-        parts.append(_box((0.0, y, _GOAL_HEIGHT), (2 * _GOAL_HALF_WIDTH + size, size, size),
-                          GOAL_FRAME[team]))
+        y = side * (_BACK_WALL_Y - 2.0)             # Just off the wall's face, toward the field.
+
+        def on_the_wall(point, mirror, y=y):
+            return np.array([mirror * point[0], y, point[1]])
+
+        def facing_the_field(triangle, side=side):
+            normal = np.cross(triangle[1] - triangle[0], triangle[2] - triangle[0])
+            return triangle if normal[1] * side < 0 else triangle[::-1]
+
+        triangles = []
+        for mirror in (1.0, -1.0):
+            for corner, edge_a, edge_b in quads[:1] if mirror < 0 else quads:
+                corner, edge_a, edge_b = (np.array(v) for v in (corner, edge_a, edge_b))
+                points = [corner, corner + edge_a, corner + edge_a + edge_b, corner + edge_b]
+                points = [on_the_wall(point, mirror) for point in points]
+                triangles += [np.array(points[:3]), np.array([points[0], points[2], points[3]])]
+            triangles += [np.array([on_the_wall(point, mirror) for point in fan])
+                          for fan in fans]
+        parts.append(_flat(np.array([facing_the_field(triangle) for triangle in triangles]),
+                           GOAL_FRAME[team]))
     return np.concatenate(parts)
 
 
@@ -823,6 +857,29 @@ def _flame(color, core, shape: CarShape, segments: int = 16) -> np.ndarray:
     corners[inward] = corners[inward][:, ::-1]
     colors = np.where(corners[..., 0:1] > base_x - 1.0, core, color)
     return _flat(corners, colors)
+
+
+def _streaks(shape: CarShape) -> np.ndarray:
+    """A supersonic car's streaks in the car's own axes: from each back wheel a long thin
+    spike pointing back, bright at the wheel and fading to nothing at its tip (it is added to
+    the frame, so black adds nothing)."""
+    x, radius = shape.back_wheels
+    z = radius - shape.rest_z
+    half, length = 0.45 * radius, 340.0
+    parts = []
+    for y in (-(shape.hitbox_size[1] / 2 - 8.0), shape.hitbox_size[1] / 2 - 8.0):
+        base = np.array([[x, y - half, z - half], [x, y + half, z - half],
+                         [x, y + half, z + half], [x, y - half, z + half]])
+        tip = np.array([x - length, y, z])
+        corners = np.array([[tip, base[side], base[(side + 1) % 4]] for side in range(4)])
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        outward = corners.mean(axis=1) - (0.0, y, z)
+        outward[:, 0] = 0.0
+        inward = np.einsum("ij,ij->i", normals, outward) < 0
+        corners[inward] = corners[inward][:, ::-1]
+        colors = np.where(corners[..., 0:1] > x - 1.0, STREAK, (0.0, 0.0, 0.0))
+        parts.append(_flat(corners, colors))
+    return np.concatenate(parts)
 
 
 def _ring(tube: float, color, segments: int = 48, sides: int = 8) -> np.ndarray:

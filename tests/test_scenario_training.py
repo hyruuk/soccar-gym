@@ -289,6 +289,30 @@ _WINDOW = textwrap.dedent("""
     held.clear()
     frames(2)
     told["after_r"] = (scenario(), window._env.sample()["phase"])
+
+    def push(button):
+        pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=button))
+        frames(2)
+
+    def footer_with_a_controller():
+        window._controller = object()
+        try:
+            return window._footer()
+        finally:
+            window._controller = None
+
+    told["pad_footer"] = footer_with_a_controller()
+    held.add(pygame.K_w)
+    frames(5)
+    live = window._env.sample()["phase"]
+    push(pygame.CONTROLLER_BUTTON_DPAD_DOWN)
+    held.clear()
+    frames(2)
+    told["after_down"] = (live, scenario(), window._env.sample()["phase"])
+    push(pygame.CONTROLLER_BUTTON_DPAD_UP)
+    told["after_up"] = (footer_with_a_controller(), window._demo)
+    push(pygame.CONTROLLER_BUTTON_DPAD_DOWN)
+    told["down_in_the_example"] = (window._demo, window._env.sample()["phase"])
     escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="")
     told["esc_quits"] = window._handle(escape)
     if window._pause is not None:
@@ -342,6 +366,13 @@ def test_the_window_plays_a_run_and_its_keys_start_over_and_step(tmp_path):
     assert (told["after_n"], told["after_p"]) == ("basics/slalom", "basics/rolling-ball")
     assert told["live"] == ["play", ""]
     assert told["after_r"] == ["basics/rolling-ball", "countdown"]
+    # A controller: the D-pad's down starts the attempt over, its up shows the example, and
+    # with one plugged in the footer names its buttons.
+    assert told["pad_footer"] == "2 of 10   ·   D-pad down again   ·   right next   ·   left " \
+                                 "previous   ·   up example   ·   Start menu"
+    assert told["after_down"] == ["play", "basics/rolling-ball", "countdown"]
+    assert told["after_up"] == ["Example   ·   D-pad up again   ·   down your turn", True]
+    assert told["down_in_the_example"] == [False, "countdown"]
     assert told["paused"] == ["Resume", "Show example", "Leave training", "Quit"]
     # From the pause menu the example plays, the menu gone; paused again, the way back is there.
     assert told["from_the_menu"] == [True, True, "play"]

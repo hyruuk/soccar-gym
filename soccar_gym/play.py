@@ -150,11 +150,11 @@ BETWEEN_ATTEMPTS_SECONDS = 1.5
 #: Training's keys and controller buttons: start the attempt over, the next scenario, the one
 #: before. A key or button that the player bound to the car does the car's thing only.
 TRAINING_KEYS = {pygame.K_r: 0, pygame.K_n: 1, pygame.K_p: -1}
-TRAINING_BUTTONS = {pygame.CONTROLLER_BUTTON_DPAD_UP: 0, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 1,
+TRAINING_BUTTONS = {pygame.CONTROLLER_BUTTON_DPAD_DOWN: 0, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 1,
                     pygame.CONTROLLER_BUTTON_DPAD_LEFT: -1}
 #: The key and the controller button that play a scenario's demonstration, and how long its
 #: first frame stays up before it starts.
-DEMO_KEY, DEMO_BUTTON, DEMO_LEAD_SECONDS = pygame.K_h, pygame.CONTROLLER_BUTTON_DPAD_DOWN, 0.8
+DEMO_KEY, DEMO_BUTTON, DEMO_LEAD_SECONDS = pygame.K_h, pygame.CONTROLLER_BUTTON_DPAD_UP, 0.8
 _MOUSE_NAMES = {index + 1: name for name, index in MOUSE_BUTTONS.items()}
 _PAD_NAMES = {number: name for name, number in PAD_BUTTONS.items()}
 
@@ -1036,12 +1036,18 @@ class PlayWindow:
                 # A recorded example says whose attempt it is.
                 scenario = self._demo_scenario()
                 by = scenario.demo.get("by") if scenario is not None else None
-                return f"Example{f' by {by}' if by else ''}   ·   H again   ·   R your turn"
+                keys = ("D-pad up again   ·   down your turn" if self._controller is not None
+                        else "H again   ·   R your turn")
+                return f"Example{f' by {by}' if by else ''}   ·   {keys}"
             if self._experiment or self._env.sample()["phase"] == "play" or run.finished:
                 return ""
             place = f"{run.position + 1} of {len(run.order)}"
             if run.program.rounds != 1:
                 place += f", round {run.round + 1}"
+            if self._controller is not None:        # The controller's names for the same.
+                demo = "   ·   up example" if self._demo_scenario() is not None else ""
+                return (f"{place}   ·   D-pad down again   ·   right next   ·   left previous"
+                        f"{demo}   ·   Start menu")
             demo = "   ·   H example" if self._demo_scenario() is not None else ""
             return f"{place}   ·   R again   ·   N next   ·   P previous{demo}   ·   Esc menu"
         if self._host is None:

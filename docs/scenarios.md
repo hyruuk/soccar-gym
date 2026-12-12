@@ -21,10 +21,11 @@ soccar-scenarios fetch                    # 295 more packs, the community's: see
 Or Training in the start menu. An attempt starts on the first input after everything was let
 go of. A moment after it ends the next one starts: the next scenario after a pass, the same
 one again after a fail. R starts the attempt over, N and P step to the next and the previous
-scenario, Enter goes on at once (a controller: the D-pad's up, right and left, and A).
+scenario, Enter goes on at once (a controller: the D-pad's down, right and left, and A; with
+a controller plugged in, the line at the bottom names its buttons).
 
 **Show example.** Pause (Esc, or Start) and choose "Show example", or press H (the D-pad's
-down): the scenario plays from its start with a scripted driver at the wheel, so you see how
+up): the scenario plays from its start with a scripted driver at the wheel, so you see how
 it is done. It counts for nothing; when it is over the attempt is yours again, and R takes it
 back before that. Every scenario of soccar-gym's packs that can be passed has one.
 

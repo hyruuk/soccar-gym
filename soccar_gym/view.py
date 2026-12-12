@@ -179,7 +179,7 @@ class SoccarView:
                              tuple(car.forward.tolist()), tuple(car.right.tolist()),
                              tuple(car.up.tolist()), visible=not car.is_demolished,
                              boosting=car.controls.boost and car.boost > 0,
-                             body=bodies[car.car])
+                             body=bodies[car.car], supersonic=car.is_supersonic)
                      for car in snapshot.cars)
         camera = camera_view(self._rig, snapshot.car(self.car).position, _looked_at(snapshot),
                              self._camera_settings)
