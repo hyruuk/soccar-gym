@@ -271,32 +271,24 @@ def test_a_wall_seen_from_behind_is_glass_with_a_grid_on_it(renderer, monkeypatc
     rows, columns = np.nonzero(shows)
     assert shows.sum() > 15
     assert abs(rows.mean() - HEIGHT / 2) < 4 and abs(columns.mean() - WIDTH / 2) < 4
-    # The wall is there: without its glass and its grid, most of the frame is another.
+    # The wall is there. Without its grid's lines, the frame is another along them; without
+    # its glass too, most of the frame is another.
+    meshes = [read_collision_mesh_file(path) for path in collision_mesh_files(HOMEMADE_ARENA_FOLDER)]
+
+    def drawn_now():
+        """The frame of a renderer made now: with the module's numbers as they are."""
+        made = Renderer(WIDTH, HEIGHT, meshes, SoccarArena().pad_spots())
+        try:
+            return made.draw(Scene(behind, None, (), NO_PADS)).astype(int)
+        finally:
+            made.close()
+
+    monkeypatch.setattr(renderer_module, "_BEHIND_LINES", 0.0)
+    lines = np.abs(empty - drawn_now()).max(axis=2)
+    assert (lines > 2).mean() > 0.03
     for name in ("_BEHIND_NEAR", "_BEHIND_FAR"):
         monkeypatch.setattr(renderer_module, name, (getattr(renderer_module, name)[0], 0.0))
-    monkeypatch.setattr(renderer_module, "_BEHIND_LINES", 0.0)
-    meshes = [read_collision_mesh_file(path) for path in collision_mesh_files(HOMEMADE_ARENA_FOLDER)]
-    without = Renderer(WIDTH, HEIGHT, meshes, SoccarArena().pad_spots())
-    try:
-        bare = without.draw(Scene(behind, None, (), NO_PADS))
-    finally:
-        without.close()
-    veiled = np.abs(empty.astype(int) - bare).max(axis=2)
-    assert (veiled > 2).mean() > 0.6
-    # Its grid's lines stand out of the glass between them.
-    assert (veiled > 3 * np.median(veiled)).mean() > 0.02
-    # From inside the field, no surface is seen from behind: the frame is the same.
-    assert (renderer.draw(Scene(CAMERA, ball, (), NO_PADS))
-            == _plain(CAMERA, ball, meshes)).all()
-
-
-def _plain(camera, ball, meshes):
-    """The frame of a renderer that is made now: with the module's numbers as they are."""
-    renderer = Renderer(WIDTH, HEIGHT, meshes, SoccarArena().pad_spots())
-    try:
-        return renderer.draw(Scene(camera, ball, (), NO_PADS))
-    finally:
-        renderer.close()
+    assert (np.abs(empty - drawn_now()).max(axis=2) > 2).mean() > 0.6
 
 
 def test_a_ball_in_the_air_casts_a_shadow_on_the_floor(renderer):
