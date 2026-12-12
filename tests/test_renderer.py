@@ -18,8 +18,10 @@ from soccar_gym.controls import BUTTON_COUNT
 from soccar_gym.engine import SoccarArena
 from soccar_gym.env import SoccarEnv
 from soccar_gym.match import CarBody, Team
-from soccar_gym.renderer import (CAR, CAR_SHAPES, DEMOLITION_SECONDS, CarPose, Demolition,
-                                    Renderer, Scene, _arena_vertices, _car_boxes, _car_parts)
+from soccar_gym import renderer as renderer_module
+from soccar_gym.renderer import (BACKGROUND, CAR, CAR_SHAPES, DEMOLITION_SECONDS, CarPose,
+                                    Demolition, Renderer, Scene, _arena_vertices, _car_boxes,
+                                    _car_parts)
 
 WIDTH, HEIGHT = 320, 180
 NO_PADS = (False,) * 34  # soccar's boost pads, none up
@@ -242,6 +244,59 @@ def test_the_goal_frames_are_painted_on_the_wall_and_stand_out_of_it_nowhere():
                          & (z < arena.goal_mouth_height - 0.01)) | (
         (x < arena.goal_mouth_half_width - 0.01) & (z < arena.goal_mouth_height - corner - 0.01))
     assert not in_the_open_mouth.any()
+
+
+def test_nothing_of_the_arena_is_drawn_outside_it(renderer):
+    meshes = [read_collision_mesh_file(path) for path in collision_mesh_files(HOMEMADE_ARENA_FOLDER)]
+    x, y, z = np.abs(_arena_vertices(meshes)[:, 0:3]).T
+    in_field = y <= 5120 + 1.0
+    assert (x[in_field] <= 4096 + 1e-6).all() and (z <= 2048 + 1e-6).all()
+    assert ((x + y)[in_field] <= 8064 + 1e-6).all()
+    # Behind the back walls there is only what is in the goals.
+    assert (x[~in_field] <= 896 + 8 + 1e-6).all() and (y <= 6000 + 1e-6).all()
+    # From behind a back wall, beside the goal and looking away, there is nothing to see.
+    away = Camera((2500.0, 5300.0, 300.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 110.0)
+    frame = renderer.draw(Scene(away, None, (), NO_PADS))
+    assert (frame == np.round(np.array(BACKGROUND) * 255)).all()
+
+
+def test_a_wall_seen_from_behind_is_glass_with_a_grid_on_it(renderer, monkeypatch):
+    # From outside a side wall, 900 uu up and 1400 uu behind it, looking into the field.
+    behind = Camera((5500.0, 0.0, 900.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0), 110.0)
+    ball = (2500.0, 0.0, 900.0)
+    empty = renderer.draw(Scene(behind, None, (), NO_PADS))
+    frame = renderer.draw(Scene(behind, ball, (), NO_PADS))
+    # The ball in the field shows through the wall, at the centre of the screen.
+    shows = _ball_coloured((frame != empty).any(axis=2), frame)
+    rows, columns = np.nonzero(shows)
+    assert shows.sum() > 15
+    assert abs(rows.mean() - HEIGHT / 2) < 4 and abs(columns.mean() - WIDTH / 2) < 4
+    # The wall is there: without its glass and its grid, most of the frame is another.
+    for name in ("_BEHIND_NEAR", "_BEHIND_FAR"):
+        monkeypatch.setattr(renderer_module, name, (getattr(renderer_module, name)[0], 0.0))
+    monkeypatch.setattr(renderer_module, "_BEHIND_LINES", 0.0)
+    meshes = [read_collision_mesh_file(path) for path in collision_mesh_files(HOMEMADE_ARENA_FOLDER)]
+    without = Renderer(WIDTH, HEIGHT, meshes, SoccarArena().pad_spots())
+    try:
+        bare = without.draw(Scene(behind, None, (), NO_PADS))
+    finally:
+        without.close()
+    veiled = np.abs(empty.astype(int) - bare).max(axis=2)
+    assert (veiled > 2).mean() > 0.6
+    # Its grid's lines stand out of the glass between them.
+    assert (veiled > 3 * np.median(veiled)).mean() > 0.02
+    # From inside the field, no surface is seen from behind: the frame is the same.
+    assert (renderer.draw(Scene(CAMERA, ball, (), NO_PADS))
+            == _plain(CAMERA, ball, meshes)).all()
+
+
+def _plain(camera, ball, meshes):
+    """The frame of a renderer that is made now: with the module's numbers as they are."""
+    renderer = Renderer(WIDTH, HEIGHT, meshes, SoccarArena().pad_spots())
+    try:
+        return renderer.draw(Scene(camera, ball, (), NO_PADS))
+    finally:
+        renderer.close()
 
 
 def test_a_ball_in_the_air_casts_a_shadow_on_the_floor(renderer):

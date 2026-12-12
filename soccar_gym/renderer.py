@@ -5,8 +5,11 @@ walls, which RocketSim adds as planes. One light shades every face, in team colo
 and goal at negative y, orange's at positive y. The arena's curves are shaded smooth, its
 colors run smoothly from one team's to the other's and from the walls into the ceiling, and the
 field's markings and the seams of the walls are drawn by the pixel, so they stay sharp at any
-distance. The meshes face the field, so from outside the arena its walls are not drawn, as in
-Rocket League. A demolished car bursts into its parts (:class:`Demolition`). A frame depends on
+distance. The camera does pass behind a wall, above the ceiling or behind a goal: a surface
+seen from behind is drawn as glass with a grid on it, clearer near the camera, so that the
+field shows through it and a car on it still has a wall to stand on. Nothing is drawn outside
+the arena: the floor, the ceiling and the side walls end where the meshes meet them. A
+demolished car bursts into its parts (:class:`Demolition`). A frame depends on
 its :class:`Scene` alone, and is read back whole, once OpenGL has finished it, before
 :meth:`Renderer.draw` returns.
 """
@@ -24,7 +27,7 @@ from typing import Any, TypeVar
 import moderngl
 import numpy as np
 
-from .arena_geometry import SoccarArenaDimensions, TriangleMesh
+from .arena_geometry import SoccarArenaDimensions, TriangleMesh, arena_planes
 from .camera import Camera
 from .match import CarBody, Team
 
@@ -82,8 +85,16 @@ _PART_TOO_NEAR = 160.0
 
 #: What a shape is drawn as: lit by the light; the arena, lit, with its markings, seams and
 #: haze; glowing, in its own color whatever the light; one flat color; a ball of fire, glowing
-#: and thinning toward its rim.
-_LIT, _ARENA, _GLOWING, _FLAT, _FIREBALL = range(5)
+#: and thinning toward its rim; the arena from behind, see-through.
+_LIT, _ARENA, _GLOWING, _FLAT, _FIREBALL, _BEHIND = range(6)
+#: How opaque a surface seen from behind is, nearer the camera than the first distance (uu)
+#: and further than the second: glass, clearer where the camera is nearest.
+_BEHIND_NEAR, _BEHIND_FAR = (400.0, 0.12), (2500.0, 0.45)
+#: The grid on that glass: the distance between its lines and half their width (uu), and how
+#: opaque they are.
+_BEHIND_GRID, _BEHIND_LINES = (128.0, 1.4), 0.4
+#: The lines come in between these distances from the camera (uu).
+_BEHIND_LINES_FROM = (120.0, 500.0)
 
 _VERTEX_SHADER = """
 #version 330
@@ -114,7 +125,11 @@ in vec3 v_color;
 in vec3 v_world;
 out vec4 f_color;
 
-const int ARENA = 1, GLOWING = 2, FLAT = 3, FIREBALL = 4;
+const int ARENA = 1, GLOWING = 2, FLAT = 3, FIREBALL = 4, BEHIND = 5;
+const vec2 BEHIND_NEAR = vec2(%(behind_near)s), BEHIND_FAR = vec2(%(behind_far)s);
+const vec2 BEHIND_GRID = vec2(%(behind_grid)s);
+const float BEHIND_LINES = %(behind_lines)s;
+const vec2 BEHIND_LINES_FROM = vec2(%(behind_lines_from)s);
 const float BACK_WALL_Y = %(back_wall_y)s, CEILING_Z = %(ceiling_z)s, WALL_TOP = %(wall_top)s;
 const float GOAL_HALF_WIDTH = %(goal_half_width)s, CENTRE_CIRCLE = %(centre_circle)s;
 const vec2 GOAL_BOX = vec2(%(goal_box_half_width)s, %(goal_box_depth)s);
@@ -175,7 +190,11 @@ void main() {
     float net = max(lines(v_world.z, 80.0, 1.6) * along.z,
                     max(lines(v_world.x, 80.0, 1.6) * along.x,
                         lines(v_world.y, 80.0, 1.6) * along.y));
-    if (kind == ARENA) {
+    bool arena = kind == ARENA || kind == BEHIND;
+    float grid = max(lines(v_world.z, BEHIND_GRID.x, BEHIND_GRID.y) * along.z,
+                     max(lines(v_world.x, BEHIND_GRID.x, BEHIND_GRID.y) * along.x,
+                         lines(v_world.y, BEHIND_GRID.x, BEHIND_GRID.y) * along.y));
+    if (arena) {
         bool on_floor = v_world.z < 1.0 && normal.z > 0.9;
         bool in_goal = abs(v_world.y) > BACK_WALL_Y + 0.5;
         if (on_floor) {
@@ -186,10 +205,22 @@ void main() {
             color = mix(color, CEILING, smoothstep(WALL_TOP, CEILING_Z, v_world.z));
             color = mix(color, color * 1.22 + 0.025, seams);
         }
+        if (kind == BEHIND) {
+            // Seen from behind: glass, lit as from its other side, with a grid on it.
+            normal = -normal;
+            float away = distance(eye, v_world);
+            float glass = mix(BEHIND_NEAR.y, BEHIND_FAR.y,
+                              smoothstep(BEHIND_NEAR.x, BEHIND_FAR.x, away));
+            // A line right before the camera would be a bar across the frame.
+            float lined = max(grid, seams) * smoothstep(BEHIND_LINES_FROM.x,
+                                                        BEHIND_LINES_FROM.y, away);
+            color = mix(color, min(color * 1.5 + 0.1, 1.0), lined);
+            opacity *= glass + (1.0 - glass) * BEHIND_LINES * lined;
+        }
     }
     float light = 0.42 + 0.38 * max(dot(normal, light_direction), 0.0) + 0.2 * (0.5 + 0.5 * normal.z);
     color *= light;
-    if (kind == ARENA) {
+    if (arena) {
         color = mix(color, HAZE, 0.55 * (1.0 - exp(-distance(eye, v_world) / 16000.0)));
     }
     f_color = vec4(color, opacity);
@@ -205,7 +236,10 @@ def _fragment_shader() -> str:
         "back_wall_y": _BACK_WALL_Y, "ceiling_z": _CEILING_Z, "wall_top": _WALL_TOP,
         "goal_half_width": _GOAL_HALF_WIDTH, "centre_circle": _CENTRE_CIRCLE,
         "goal_box_half_width": _GOAL_BOX_HALF_WIDTH, "goal_box_depth": _GOAL_BOX_DEPTH,
-        "ceiling": numbers(CEILING), "field_line": numbers(FIELD_LINE), "haze": numbers(HAZE)}
+        "ceiling": numbers(CEILING), "field_line": numbers(FIELD_LINE), "haze": numbers(HAZE),
+        "behind_near": numbers(_BEHIND_NEAR), "behind_far": numbers(_BEHIND_FAR),
+        "behind_grid": numbers(_BEHIND_GRID), "behind_lines": _BEHIND_LINES,
+        "behind_lines_from": numbers(_BEHIND_LINES_FROM)}
 
 
 @dataclass(frozen=True)
@@ -463,10 +497,15 @@ class Renderer:
                 self._render(self._unit_ring, _FLOORED @ model, _FLAT, (*SHADOW, 1.0))
                 self._render(self._unit_ring, model, _GLOWING,
                              (*GATE[gate.is_next], 1.0))
-            # What glows is added to the frame, behind whatever stands in front of it.
+            # The arena's surfaces that the camera is behind, over what shows through them.
             context.enable(moderngl.BLEND)
-            context.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
+            context.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
             self._framebuffer.depth_mask = False
+            context.cull_face = "front"
+            self._render(self._arena, np.eye(4), _BEHIND)
+            context.cull_face = "back"
+            # What glows is added to the frame, behind whatever stands in front of it.
+            context.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
             for car in scene.cars:
                 if car.visible and car.supersonic:
                     self._render(self._streaks[car.body], _placement(
@@ -679,22 +718,64 @@ def _wall_colors(corners: np.ndarray) -> np.ndarray:
 
 
 def _arena_vertices(meshes: Sequence[TriangleMesh]) -> np.ndarray:
+    """The arena: its meshes, and the flat surfaces they leave to RocketSim's planes, each cut
+    to where the meshes meet it (:func:`~soccar_gym.arena_geometry.arena_planes`). The grass
+    is mown in strips across the field."""
     curved = np.concatenate([mesh.vertices[mesh.triangles] for mesh in meshes])
     parts = [_smooth(curved, _wall_colors(curved))]
+    flat = arena_planes()
+    half_length, (low, high) = flat.side_wall_half_length, flat.side_wall_heights
+    goal_end = _BACK_WALL_Y + flat.goal_floor_depth
+    goal_floors = [np.array([(-flat.goal_floor_half_width, side * near),
+                             (flat.goal_floor_half_width, side * near),
+                             (flat.goal_floor_half_width, side * far),
+                             (-flat.goal_floor_half_width, side * far)])
+                   for side, (near, far) in ((1.0, (_BACK_WALL_Y, goal_end)),
+                                             (-1.0, (goal_end, _BACK_WALL_Y)))]
     planes = []
     strips = np.arange(-12 * _STRIP, 12 * _STRIP, _STRIP)
     for index, y in enumerate(strips):
-        parts.append(_quad((-_SIDE_WALL_X, y, 0.0), (2 * _SIDE_WALL_X, 0.0, 0.0),
-                           (0.0, _STRIP, 0.0), GRASS[index % 2]))
-        if abs(y + _STRIP / 2) < _BACK_WALL_Y:
-            for x, edges in ((_SIDE_WALL_X, ((0.0, 0.0, _CEILING_Z), (0.0, _STRIP, 0.0))),
-                             (-_SIDE_WALL_X, ((0.0, _STRIP, 0.0), (0.0, 0.0, _CEILING_Z)))):
-                planes.append(_quad_corners((x, y, 0.0), *edges))
-            planes.append(_quad_corners((-_SIDE_WALL_X, y, _CEILING_Z), (0.0, _STRIP, 0.0),
-                                        (2 * _SIDE_WALL_X, 0.0, 0.0)))
+        for outline in (flat.floor, *goal_floors):
+            mown = _fan(_between(outline, y, y + _STRIP), 0.0)
+            if len(mown):
+                parts.append(_flat(mown, GRASS[index % 2]))
+        planes.append(_fan(_between(flat.ceiling, y, y + _STRIP), _CEILING_Z)[:, ::-1])
+        start, end = max(y, -half_length), min(y + _STRIP, half_length)
+        if start < end:
+            for x, edges in ((_SIDE_WALL_X, ((0.0, 0.0, high - low), (0.0, end - start, 0.0))),
+                             (-_SIDE_WALL_X, ((0.0, end - start, 0.0), (0.0, 0.0, high - low)))):
+                planes.append(_quad_corners((x, start, low), *edges))
     planes = np.concatenate(planes)
     parts.append(_flat(planes, _wall_colors(planes)))
     return np.concatenate(parts)
+
+
+def _between(outline: np.ndarray, low: float, high: float) -> np.ndarray:
+    """The part of a convex ``outline`` (n, 2) whose y is from ``low`` to ``high``: an outline
+    again, turning the same way, or no point at all."""
+    for sign, limit in ((1.0, low), (-1.0, high)):
+        kept = []
+        for point, following in zip(outline, np.roll(outline, -1, axis=0), strict=True):
+            here, there = sign * (point[1] - limit), sign * (following[1] - limit)
+            if here >= 0:
+                kept.append(point)
+            if (here < 0) != (there < 0):
+                kept.append(point + (following - point) * here / (here - there))
+        outline = np.array(kept).reshape(-1, 2)
+    return outline
+
+
+def _fan(outline: np.ndarray, z: float) -> np.ndarray:
+    """A convex ``outline`` (n, 2) at height ``z`` as triangles (n - 2, 3, 3), turning as it
+    does; those with no area are left out."""
+    if len(outline) < 3:
+        return np.zeros((0, 3, 3))
+    points = np.column_stack([outline, np.full(len(outline), z)])
+    triangles = np.array([[points[0], points[k], points[k + 1]]
+                          for k in range(1, len(points) - 1)])
+    areas = np.linalg.norm(np.cross(triangles[:, 1] - triangles[:, 0],
+                                    triangles[:, 2] - triangles[:, 0]), axis=1)
+    return triangles[areas > 1e-6]
 
 
 def _goal_frames() -> np.ndarray:

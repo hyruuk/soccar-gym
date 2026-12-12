@@ -10,7 +10,7 @@ import pytest
 
 from soccar_gym.arena_geometry import (HOMEMADE_ARENA_FILE_NAME, HOMEMADE_ARENA_FOLDER,
                                           MANIFEST_FILE_NAME, SOCCAR_FOLDER_NAME,
-                                          SoccarArenaDimensions, TriangleMesh,
+                                          SoccarArenaDimensions, TriangleMesh, arena_planes,
                                           build_homemade_soccar_arena, collision_mesh_manifest,
                                           read_collision_mesh_file, read_manifest,
                                           write_collision_mesh_file)
@@ -65,6 +65,33 @@ def test_the_arena_stays_inside_the_field(arena):
     low, high = arena.vertices.min(axis=0), arena.vertices.max(axis=0)
     assert low.tolist() == [-DIMENSIONS.side_wall_x, -DIMENSIONS.goal_back_y, 0.0]
     assert high.tolist() == [DIMENSIONS.side_wall_x, DIMENSIONS.goal_back_y, DIMENSIONS.ceiling_z]
+
+
+def test_the_planes_left_to_rocketsim_end_where_the_mesh_meets_them(arena):
+    planes = arena_planes()
+    vertices = arena.vertices
+    # The ceiling's outline is the top of the ceiling curves, point for point.
+    on_ceiling = vertices[vertices[:, 2] == DIMENSIONS.ceiling_z][:, :2]
+    assert len(on_ceiling) == len(planes.ceiling)
+    for point in on_ceiling:
+        assert np.abs(planes.ceiling - point).max(axis=1).min() < 1e-6
+    # A side wall's flat part is the gap the mesh leaves in it.
+    on_side_wall = vertices[vertices[:, 0] == DIMENSIONS.side_wall_x]
+    gap = on_side_wall[np.abs(on_side_wall[:, 1]) < planes.side_wall_half_length - 1e-6]
+    assert set(gap[:, 2]) == set(planes.side_wall_heights) == {256.0, 1536.0}
+    assert np.abs(on_side_wall[:, 1]).max() >= planes.side_wall_half_length
+    # The floor's outline is the foot of the walls, inside the octagon they stand on.
+    x, y = np.abs(planes.floor).T
+    assert x.max() == DIMENSIONS.side_wall_x and y.max() == DIMENSIONS.back_wall_y
+    assert (x + y).max() == pytest.approx(DIMENSIONS.corner_wall_line)
+    # A goal's floor is flat between the roundings of its sides, as far in as it starts to
+    # rise: the mesh's own floor, where it touches the plane, goes round that rectangle.
+    depth = np.abs(vertices[:, 1]) - DIMENSIONS.back_wall_y
+    on_floor = vertices[(depth > DIMENSIONS.goal_edge_bevel + 1e-6) & (vertices[:, 2] == 0)]
+    across = np.abs(on_floor[:, 0])
+    assert across.max() == pytest.approx(planes.goal_floor_half_width) == 800.0
+    rise = np.abs(on_floor[across < 799, 1]) - DIMENSIONS.back_wall_y
+    assert len(rise) and rise == pytest.approx(planes.goal_floor_depth)
 
 
 def test_the_shipped_arena_is_what_the_builder_makes(arena):

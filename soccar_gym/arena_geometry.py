@@ -247,6 +247,43 @@ def build_homemade_soccar_arena(
     return builder.mesh()
 
 
+@dataclass(frozen=True)
+class ArenaPlanes:
+    """The flat surfaces the arena's mesh leaves to RocketSim's own planes, each cut to where
+    the mesh meets it: nothing of them lies outside the arena.
+
+    :ivar floor: ``(n, 2)`` the foot of the walls, counter-clockwise seen from above.
+    :ivar ceiling: ``(n, 2)`` where the ceiling curves end, counter-clockwise seen from above.
+    :ivar side_wall_half_length: a side wall is flat this far, along y, from the halfway line.
+    :ivar side_wall_heights: a side wall is flat from the top of its floor curve to the foot
+        of its ceiling curve.
+    :ivar goal_floor_half_width: a goal's floor is flat this far from the goal's middle...
+    :ivar goal_floor_depth: ...and this far behind the back wall's face.
+    """
+
+    floor: np.ndarray
+    ceiling: np.ndarray
+    side_wall_half_length: float
+    side_wall_heights: tuple[float, float]
+    goal_floor_half_width: float
+    goal_floor_depth: float
+
+
+def arena_planes(dimensions: SoccarArenaDimensions = SoccarArenaDimensions()) -> ArenaPlanes:
+    """The flat surfaces that :func:`build_homemade_soccar_arena` leaves out, for whoever
+    draws the arena."""
+    _check(dimensions)
+    footprint = _footprint(dimensions)
+    joint = dimensions.wall_joint_radius * math.tan(math.pi / 8)
+    return ArenaPlanes(
+        floor=footprint.points.copy(),
+        ceiling=footprint.points + dimensions.ceiling_curve_radius * footprint.inward,
+        side_wall_half_length=dimensions.corner_wall_line - dimensions.side_wall_x - joint,
+        side_wall_heights=(dimensions.side_floor_curve_radius, dimensions.wall_top),
+        goal_floor_half_width=dimensions.goal_flat_half_width,
+        goal_floor_depth=dimensions.goal_floor_flat_depth)
+
+
 def _check(dimensions: SoccarArenaDimensions) -> None:
     d = dimensions
     if not (0 < d.goal_edge_bevel and 0 < d.goal_rounding_radius < d.goal_back_radius

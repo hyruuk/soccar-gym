@@ -6,7 +6,7 @@ a wall, car cam swings around the car to stay behind it as its nose rises; in th
 back to level. Ball cam turns the rig to face the ball instead of the car's heading, and swings
 around the car to look up or down at it. Only the floor stops a swing: the camera stays above
 it and tilts instead. It does pass behind a wall or above the ceiling, which the renderer then
-leaves out, as it draws a surface from its inside only. The rig moves only in
+draws see-through. The rig moves only in
 :func:`advance_rig`, once per env step, so drawing a frame changes nothing.
 
 Rocket League's world is left-handed: a car facing +y has its right toward -x. Directions here
