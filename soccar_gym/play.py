@@ -99,7 +99,7 @@ import pygame  # noqa: E402
 from pygame._sdl2 import controller as sdl_controller  # noqa: E402
 from pygame._sdl2.video import Renderer, Texture, Window  # noqa: E402
 
-from .bots.registry import KINDS, default_spec  # noqa: E402
+from .bots.registry import KILOBYTE, KINDS, default_spec  # noqa: E402
 from .bots.rlbot_launch import BotFailure  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import (BUTTON_COUNT, NO_CONTROLS, AnalogInput, Button, InputMode,  # noqa: E402
@@ -612,7 +612,8 @@ class PlayWindow:
                    "seat": request.seat}
         # The community's bots were trained in an Octane, and drive one here.
         octanes = {car: "octane" for car, bot in {**named, **bots}.items()
-                   if bot.partition(":")[0] in HOSTED_KINDS}
+                   if bot.partition(":")[0] in HOSTED_KINDS
+                   or bot.partition("?")[0].partition("@")[0] == KILOBYTE}
         try:
             env = SoccarEnv(render_mode="rgb_array", render_width=size[0],
                             render_height=size[1], camera=dataclasses.asdict(session.camera),
@@ -1111,9 +1112,10 @@ def parser() -> argparse.ArgumentParser:
                              "orange1=rlbot:rlgym/nexto for a bot of RLBot's pack (soccar-bots "
                              "fetch, then soccar-bots list) or "
                              "orange1=rlbot:SubparNova/KilobyteReduced?skill=7; give it once "
-                             "for each car. A car without one gets Kilobyte at skill 7 where "
-                             "the pack is fetched, and the chaser elsewhere. Starts a match "
-                             "at once")
+                             "for each car, or orange1=kilobyte?skill=12 for Kilobyte run "
+                             "inside the match. A car without one gets Kilobyte at skill 7 "
+                             "where its weights are (soccar-bots fetch, or soccar-bots fetch "
+                             "kilobyte), and the chaser elsewhere. Starts a match at once")
     session = parser.add_argument_group("settings", "the settings file, and experiment mode")
     session.add_argument("--settings", type=Path, metavar="FILE",
                          help=f"the settings file to use (default {settings_path()})")

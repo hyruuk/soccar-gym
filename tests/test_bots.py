@@ -311,7 +311,7 @@ def test_a_spec_names_a_bot_this_package_holds_at_this_packages_version():
     assert beast == BotDescription("beast", "builtin", "beast", version, None, "MIT", True)
     assert resolve(f"beast@{version}") == beast and resolve(beast) is beast
     assert (beast.options, beast.hosted) == ({}, None)
-    for spec, refusal in (("nexto", r"is not one of \['chaser', 'beast'\], nor rlbot:"),
+    for spec, refusal in (("nexto", r"is not one of \['chaser', 'beast', 'kilobyte'\], nor rlbot:"),
                           ("nexto", "soccar-bots fetch"),
                           ("chaser@0.0.1", f"this soccar-gym is version {version}"),
                           ("chaser?delay=12", "it takes no option, not \\['delay'\\]"),

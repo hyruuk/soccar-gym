@@ -29,10 +29,16 @@ def parser() -> argparse.ArgumentParser:
                     "PyTorch's libraries that its C++ bots load, check each archive against "
                     "its pinned SHA-256 and unpack them. This is more than 1 GB of other "
                     "people's prebuilt programs; fetching runs none of them.")
+    fetching.add_argument("what", nargs="?", choices=("pack", "kilobyte"), default="pack",
+                          help="pack, the default; or kilobyte: only the two weight files, "
+                               "17 MB, of Kilobyte, the pack's bot that soccar-gym also runs "
+                               "inside the match (the bot kilobyte), on a Mac too. A fetched "
+                               "pack holds them already")
     fetching.add_argument("--from", dest="archive_files", type=Path, metavar="ARCHIVE",
                           action="append", default=[],
-                          help="a copy of one of the release's archives for this platform, to "
-                               "use in place of downloading it; give it once for each copy")
+                          help="a copy of one of the release's archives for this platform, or "
+                               "of one of Kilobyte's weight files, to use in place of "
+                               "downloading it; give it once for each copy")
     commands.add_parser("list", help="list the fetched pack's bots",
                         description="List the fetched pack's bots: agent id, name, whether "
                                     "one program drives a whole team (hivemind), licence file "
@@ -69,7 +75,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     arguments = commands_parser.parse_args(argv)
     release = store.pinned_release()
     try:
-        if arguments.command == "fetch":
+        if arguments.command == "fetch" and arguments.what == "kilobyte":
+            folder = store.fetch_kilobyte(store.store_path(), arguments.archive_files)
+            print(f"Kilobyte's weights are in {folder}: the bot kilobyte plays, at a skill "
+                  f"from 1 to 22 (kilobyte?skill=7)")
+        elif arguments.command == "fetch":
             pack = store.fetch(store.store_path(), release, arguments.archive_files)
             print(f"RLBot's pack {release.tag} is in {pack}: "
                   f"{len(store.packed_bots(pack))} bots")

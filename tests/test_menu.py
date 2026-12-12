@@ -12,6 +12,10 @@ from soccar_gym.menu import (Command, Menu, MenuPainter, Request, ServerFinder,
 from soccar_gym.settings import PlaySettings
 
 
+#: Where this computer keeps fetched bots, read before a test's own store takes its place.
+REAL_STORE = store.store_path()
+
+
 class FakeFinder(ServerFinder):
     def __init__(self, servers=(), answers=None):
         super().__init__(find=lambda **_: [])
@@ -127,25 +131,19 @@ def test_the_fetched_packs_bots_are_offered_and_kilobyte_at_a_skill(saved):
     menu = make_menu(saved)
     choose(menu, "Play against bots")
     assert all(row.selectable for row in menu.view().rows)
-    # With the pack, a car without a choice has Kilobyte, at the skill of a default.
-    default = f"rlbot:{store.KILOBYTE}?skill=7"
-    assert default_spec() == default
-    assert value(menu, "orange1 bot") == "Kilobyte"
-    assert value(menu, "orange1 skill") == "7: Gold I"
-    assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", default),))
+    # The pack's Kilobyte is a program; the one a car has for want of a choice runs inside
+    # the match, and needs its weights, which this pack of two bot.toml files does not hold.
+    program = f"rlbot:{store.KILOBYTE}"
+    assert default_spec() == "chaser"
     offered = []
     for _ in range(5):
         offered.append(value(menu, "orange1 bot"))
         adjust(menu, "orange1 bot", Command.RIGHT)
-    assert offered == ["Kilobyte", "Nexto", "chaser", "beast", "Kilobyte"]
-    adjust(menu, "orange1 bot", Command.LEFT)             # From Nexto, where that left it.
-    assert saved[-1].bots == {} and value(menu, "orange1 skill") == "7: Gold I"
-    adjust(menu, "orange1 bot", Command.LEFT)
-    adjust(menu, "orange1 bot", Command.LEFT)             # The chaser is a choice here.
-    assert saved[-1].bots == {"orange1": "chaser"}
-    assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", "chaser"),))
-    adjust(menu, "orange1 bot", Command.RIGHT)
-    adjust(menu, "orange1 bot", Command.RIGHT)
+    assert offered == ["chaser", "beast", "Kilobyte (RLBot program)", "Nexto", "chaser"]
+    adjust(menu, "orange1 bot", Command.RIGHT)            # From beast, where that left it.
+    assert value(menu, "orange1 bot") == "Kilobyte (RLBot program)"
+    assert value(menu, "orange1 skill") == "7: Gold I"    # Not at its full strength.
+    assert saved[-1].bots == {"orange1": f"{program}?skill=7"}
     for _ in range(15):
         adjust(menu, "orange1 skill", Command.RIGHT)
     assert value(menu, "orange1 skill") == "22: full strength"
@@ -154,13 +152,44 @@ def test_the_fetched_packs_bots_are_offered_and_kilobyte_at_a_skill(saved):
     adjust(menu, "orange1 skill", Command.RIGHT)
     adjust(menu, "orange1 skill", Command.RIGHT)
     assert value(menu, "orange1 skill") == "1: Bronze I"
-    assert saved[-1].bots == {"orange1": f"rlbot:{store.KILOBYTE}?skill=1"}
+    assert saved[-1].bots == {"orange1": f"{program}?skill=1"}
     assert choose(menu, "Start") == Request(
-        "solo", 1, 300.0, bots=(("orange1", f"rlbot:{store.KILOBYTE}?skill=1"),))
+        "solo", 1, 300.0, bots=(("orange1", f"{program}?skill=1"),))
     adjust(menu, "orange1 bot", Command.RIGHT)
     assert value(menu, "orange1 bot") == "Nexto"
     assert saved[-1].bots == {"orange1": "rlbot:rlgym/nexto"}
     assert "orange1 skill" not in [row.label for row in menu.view().rows]
+
+
+def test_where_kilobytes_weights_are_it_is_the_bot_of_a_car_without_a_choice(saved, tmp_path):
+    weights = store.find_kilobyte_weights(REAL_STORE)
+    if weights is None:
+        pytest.skip("Kilobyte's weights are not on this computer: soccar-bots fetch kilobyte")
+    menu = make_menu(saved)
+    choose(menu, "Play against bots")
+    assert value(menu, "orange1 bot") == "chaser"
+    store.fetch_kilobyte(store.store_path(),
+                         [weights / "POLICY.lt", weights / "SHARED_HEAD.lt"],
+                         report=lambda line: None)
+    menu = make_menu(saved)
+    choose(menu, "Play against bots")
+    assert value(menu, "orange1 bot") == "Kilobyte"
+    assert value(menu, "orange1 skill") == "7: Gold I"
+    assert choose(menu, "Start") == Request("solo", 1, 300.0,
+                                            bots=(("orange1", "kilobyte?skill=7"),))
+    offered = [value(menu, "orange1 bot")]
+    for _ in range(2):
+        adjust(menu, "orange1 bot", Command.RIGHT)
+        offered.append(value(menu, "orange1 bot"))
+    assert offered == ["Kilobyte", "chaser", "beast"] and saved[-1].bots == {"orange1": "beast"}
+    adjust(menu, "orange1 bot", Command.LEFT)             # The chaser is a choice here.
+    assert saved[-1].bots == {"orange1": "chaser"}
+    adjust(menu, "orange1 bot", Command.LEFT)
+    assert saved[-1].bots == {}                           # Kilobyte at 7 is the default.
+    adjust(menu, "orange1 skill", Command.RIGHT)
+    assert saved[-1].bots == {"orange1": "kilobyte?skill=8"}
+    assert choose(menu, "Start") == Request("solo", 1, 300.0,
+                                            bots=(("orange1", "kilobyte?skill=8"),))
 
 
 def test_a_bot_the_settings_file_names_is_kept_as_written(saved):

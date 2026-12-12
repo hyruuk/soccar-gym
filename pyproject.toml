@@ -19,6 +19,7 @@ dependencies = [
     "moderngl",
     # The play window (soccar-play).
     "pygame-ce",
+    "threadpoolctl>=3.8.0",
 ]
 
 [project.optional-dependencies]
@@ -41,12 +42,13 @@ Repository = "https://github.com/hyruuk/soccar-gym"
 packages = ["soccar_gym", "soccar_gym.lan", "soccar_gym.bots", "soccar_gym.bots.beast",
             "soccar_gym.bots.beast.behaviours", "soccar_gym.bots.beast.controllers",
             "soccar_gym.bots.beast.maneuvers", "soccar_gym.bots.beast.utility",
-            "soccar_gym.scenarios"]
+            "soccar_gym.bots.policies", "soccar_gym.scenarios"]
 
 [tool.setuptools.package-data]
 soccar_gym = ["collision_meshes/*/soccar/*.cmf", "collision_meshes/*/manifest.json",
                  "fonts/*.ttf", "fonts/OFL.txt", "bots/beast/LICENSE", "bots/beast/NOTICE.md",
-                 "bots/botpack.toml"]
+                 "bots/botpack.toml", "bots/policies/LICENSE-kilobyte",
+                 "bots/policies/NOTICE.md"]
 "soccar_gym.scenarios" = ["packs/*.toml"]
 
 [dependency-groups]

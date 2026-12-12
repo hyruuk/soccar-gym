@@ -25,6 +25,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
       - run: uv sync
+      - name: Kilobyte's weights, 17 MB, for the tests of the Kilobyte that runs inside the match
+        # Without them those tests are skipped: a download that fails does not fail the run.
+        continue-on-error: true
+        run: uv run soccar-bots fetch kilobyte
       - run: uv run ruff check .
       - run: uv run pytest
       - name: The play command installs and starts, as the README's get-started gives it

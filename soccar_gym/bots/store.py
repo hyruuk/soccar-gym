@@ -361,6 +361,70 @@ def kilobyte_launch(skill: int) -> tuple[tuple[str, ...], str]:
     return ("--skill", str(skill), "--no-ui"), name
 
 
+def kilobyte_weights_path(store: Path) -> Path:
+    """Where ``store`` keeps the weights of Kilobyte fetched on their own, for the Kilobyte
+    that runs inside the match (:mod:`soccar_gym.bots.policies.kilobyte`)."""
+    from .policies.kilobyte import SOURCE_COMMIT
+    return store / "kilobyte" / SOURCE_COMMIT[:7]
+
+
+def find_kilobyte_weights(store: Path) -> Path | None:
+    """The folder that holds Kilobyte's two weight files on this computer: the one they were
+    fetched into, else that of RLBot's fetched pack, which has them beside Kilobyte's
+    program. None when this computer has neither."""
+    from .policies.kilobyte import WEIGHT_FILES, weights_digest
+    folders = [kilobyte_weights_path(store)]
+    pack = pack_path(store, pinned_release())
+    if pack.is_dir():
+        first = next(iter(WEIGHT_FILES))
+        folders += sorted(path.parent for path in pack.glob(f"*/**/{first}"))
+    for folder in folders:
+        # The pack's Megabyte has files of the same names: only the pinned ones count.
+        if all((folder / name).is_file() for name in WEIGHT_FILES):
+            try:
+                weights_digest(folder)
+            except ValueError:
+                continue
+            return folder
+    return None
+
+
+def fetch_kilobyte(store: Path, files: Sequence[Path] = (),
+                   report: Callable[[str], None] = print) -> Path:
+    """Put Kilobyte's two weight files, 17 MB, in ``store``: downloaded from its source at
+    the commit this package pins, or taken from ``files``, and checked against the pinned
+    sizes and SHA-256.
+
+    :param files: copies of the weight files, to use in place of downloading them.
+    :raises StoreError: a file cannot be downloaded, or is not the pinned one.
+    :returns: the folder that holds them.
+    """
+    from .policies.kilobyte import SOURCE, SOURCE_COMMIT, WEIGHT_FILES
+    folder = kilobyte_weights_path(store)
+    given = {_measured(Path(file)): Path(file) for file in files}
+    pinned = {(size, sha256) for _, size, sha256 in WEIGHT_FILES.values()}
+    strangers = [str(file) for measure, file in given.items() if measure not in pinned]
+    if strangers:
+        raise StoreError(f"{', '.join(strangers)}: not one of Kilobyte's weight files at "
+                         f"{SOURCE_COMMIT[:7]}, {', '.join(WEIGHT_FILES)}")
+    folder.mkdir(parents=True, exist_ok=True)
+    raw = SOURCE.replace("https://github.com/", "https://raw.githubusercontent.com/")
+    for name, (path, size, sha256) in WEIGHT_FILES.items():
+        target = folder / name
+        if target.is_file() and _measured(target) == (size, sha256):
+            report(f"{name} is there already")
+            continue
+        partial = folder / (name + ".download")
+        if (size, sha256) in given:
+            report(f"copying {name} from {given[size, sha256]}")
+            shutil.copyfile(given[size, sha256], partial)
+        else:
+            _download(PackArchive(f"Kilobyte's {name}", f"{raw}/{SOURCE_COMMIT}/{path}", size,
+                                  sha256), partial, report)
+        os.replace(partial, target)
+    return folder
+
+
 def hosted(bot: PackedBot, arguments: Sequence[str] = (), name: str | None = None) -> HostedBot:
     """``bot``'s program on this computer, as a host starts it.
 

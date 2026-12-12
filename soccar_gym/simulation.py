@@ -132,7 +132,7 @@ class MatchSimulation:
         self.bot_events: dict[Car, str] = dict.fromkeys(self.bot_descriptions, "")
         self.bot_failures: dict[Car, str] = {}
         self._match_bots = MatchBots(self.bot_descriptions, self.cars, self.car_bodies,
-                                     self._pad_spots, bot_wait_seconds)
+                                     self._pad_spots, bot_wait_seconds, rng)
         self._drivers = dict(self._match_bots.drivers)
         self.returned_controls: Mapping[Car, Controls] = dict.fromkeys(self.cars, NO_CONTROLS)
         self._step = 0

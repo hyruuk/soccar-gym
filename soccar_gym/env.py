@@ -217,7 +217,9 @@ class SoccarEnv(gymnasium.Env):
     :param bots: the bot that drives a car, by the car's name, such as ``{"orange1":
         "beast"}`` (:mod:`soccar_gym.bots`): ``"chaser"``, the scripted one, which drives
         every car left out, or ``"beast"``, Beast from the East, a stronger bot of the RLBot
-        community. ``"rlbot:<agent id>"`` is a bot of RLBot's pack, which ``soccar-bots
+        community. ``"kilobyte?skill=7"`` is Kilobyte, a trained policy stronger still, at a
+        skill from 1 to 22, once ``soccar-bots fetch kilobyte`` has put its weights on this
+        computer. ``"rlbot:<agent id>"`` is a bot of RLBot's pack, which ``soccar-bots
         fetch`` puts on this computer, and ``"file:<path of a bot.toml>"`` any other bot
         written for RLBot (:mod:`soccar_gym.bots.registry`): its program, another person's,
         is started at each ``reset()`` and stopped at the next one and at ``close()``. The

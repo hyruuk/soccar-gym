@@ -29,7 +29,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 from .bots import BOT_NAMES, store  # noqa: E402
-from .bots.registry import DEFAULT_KILOBYTE_SKILL, default_spec  # noqa: E402
+from .bots.registry import DEFAULT_KILOBYTE_SKILL, KILOBYTE, default_spec  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import Button, InputMode  # noqa: E402
 from .hud import CLOCK_BOX, FONT_FILE, TEAM_COLORS, WHITE  # noqa: E402
@@ -456,17 +456,22 @@ def _match_rows(menu: Menu) -> list[Row]:
             Row("Match length", _clock(settings.seconds), adjust=length)]
 
 
-#: Kilobyte, the community's bot whose skill is chosen, as a seat's choice names it.
-_KILOBYTE = f"rlbot:{store.KILOBYTE}"
+#: Kilobyte as RLBot's pack holds it, a program; :data:`KILOBYTE` is the one run inside the
+#: match. A seat's choice of either comes with a skill.
+_KILOBYTE_PROGRAM = f"rlbot:{store.KILOBYTE}"
 
 
 def bot_choices() -> tuple[list[tuple[str, str]], str]:
     """The bots a seat can be given on this computer, each as its spec and its name: this
-    package's, then those of RLBot's fetched pack, by name. And a line that says how to get
-    more, empty when there is nothing to say."""
+    package's, Kilobyte where its weights are, then those of RLBot's fetched pack, by name.
+    And a line that says how to get more, empty when there is nothing to say."""
     choices = [(name, name) for name in BOT_NAMES]
+    if store.find_kilobyte_weights(store.store_path()) is not None:
+        choices.append((KILOBYTE, "Kilobyte"))
     if importlib.util.find_spec("rlbot_flatbuffers") is None:
-        return choices, ""                              # No bot is hosted on this computer.
+        # No bot is hosted on this computer.
+        return choices, ("" if len(choices) > len(BOT_NAMES)
+                         else "soccar-bots fetch kilobyte adds Kilobyte, a trained bot")
     try:
         packed = store.packed_bots(store.pack_path(store.store_path(), store.pinned_release()))
     except store.StoreError:
@@ -475,8 +480,9 @@ def bot_choices() -> tuple[list[tuple[str, str]], str]:
     for bot in packed:
         if bot.run_command is not None:
             names.setdefault(f"rlbot:{bot.agent_id}", bot.name)
-    if _KILOBYTE in names:
-        names[_KILOBYTE] = "Kilobyte"                   # Its bot.toml names it at one skill.
+    if _KILOBYTE_PROGRAM in names:
+        # Its bot.toml names it at one skill.
+        names[_KILOBYTE_PROGRAM] = "Kilobyte (RLBot program)"
     return choices + sorted(names.items(), key=lambda choice: choice[1].lower()), ""
 
 
@@ -497,6 +503,7 @@ def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]],
     names = dict(choices)
     names.setdefault(bot, bot)                          # A bot the file names, as written.
     specs = list(names)
+    kilobytes = (KILOBYTE, _KILOBYTE_PROGRAM)
 
     def choose(new: str) -> None:
         bots = {other: its for other, its in menu.settings.bots.items() if other != seat}
@@ -505,10 +512,10 @@ def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]],
     def change(step: int) -> None:
         new = specs[(specs.index(bot) + step) % len(specs)]
         # Kilobyte comes at the skill it has as the default, not at its full strength.
-        choose(f"{new}?skill={DEFAULT_KILOBYTE_SKILL}" if new == _KILOBYTE else new)
+        choose(f"{new}?skill={DEFAULT_KILOBYTE_SKILL}" if new in kilobytes else new)
 
     rows = [Row(f"{seat} bot", names[bot], adjust=change)]
-    if bot == _KILOBYTE:
+    if bot in kilobytes:
         lowest, highest = store.KILOBYTE_SKILLS
         skill = _kilobyte_skill(spec)
         rank = store.kilobyte_launch(skill)[1].partition("[")[2].rstrip("]")
