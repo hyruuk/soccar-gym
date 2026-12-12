@@ -22,6 +22,7 @@ A hosted bot is another person's program, run with the user's rights: see
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import shutil
 import tempfile
 import urllib.parse
@@ -31,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..match import Car, CarBody
-from . import BOT_NAMES, Driver, make_driver, store
+from . import BOT_NAMES, DEFAULT_BOT, Driver, make_driver, store
 from .rlbot_launch import BotFailure, BotPrograms, HostedBot
 
 #: The kinds of bots a spec can name; a spec that names none is of the first.
@@ -103,6 +104,26 @@ def resolve(spec: str | BotDescription) -> BotDescription:
                          f"holds its {bot_id}")
     _no_options(spec, options)
     return BotDescription(bot_id, kind, bot_id, this_version, None, "MIT", True)
+
+
+#: Kilobyte's skill where it is a car's bot for want of a choice: Gold I.
+DEFAULT_KILOBYTE_SKILL = 7
+
+
+def default_spec() -> str:
+    """The bot the play window gives a car that was given none: Kilobyte, of RLBot's pack,
+    where this computer has the pack and can host its bots; the chaser elsewhere. A match made
+    without the window (:class:`~soccar_gym.env.SoccarEnv`) gives such a car the chaser on
+    every computer, so that what it plays does not depend on what was fetched."""
+    if importlib.util.find_spec("rlbot_flatbuffers") is None:
+        return DEFAULT_BOT
+    try:
+        packed = store.packed_bots(store.pack_path(store.store_path(), store.pinned_release()))
+    except store.StoreError:
+        return DEFAULT_BOT
+    if any(bot.agent_id == store.KILOBYTE and bot.run_command is not None for bot in packed):
+        return f"rlbot:{store.KILOBYTE}?skill={DEFAULT_KILOBYTE_SKILL}"
+    return DEFAULT_BOT
 
 
 def _no_options(spec: str, options: Mapping[str, str], taken: Sequence[str] = ()) -> None:

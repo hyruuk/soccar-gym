@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from soccar_gym.bots import store
+from soccar_gym.bots.registry import default_spec
 from soccar_gym.controls import Button, InputMode
 from soccar_gym.lan.protocol import Announcement, RoomStatus, Setup
 from soccar_gym.menu import (Command, Menu, MenuPainter, Request, ServerFinder,
@@ -74,7 +75,8 @@ def test_a_match_against_bots_takes_the_team_size_and_length_chosen_and_saves_th
     menu.command(Command.DOWN)
     menu.command(Command.LEFT)  # 3:00
     assert (value(menu, "Team size"), value(menu, "Match length")) == ("2v2", "3:00")
-    assert choose(menu, "Start") == Request("solo", 2, 180.0)
+    assert choose(menu, "Start") == Request("solo", 2, 180.0, bots=(
+        ("orange1", "chaser"), ("orange2", "chaser"), ("blue2", "chaser")))
     assert (saved[-1].team_size, saved[-1].seconds) == (2, 180.0)
 
 
@@ -100,9 +102,10 @@ def test_each_car_a_bot_drives_has_its_own_bot_which_is_saved(saved):
     adjust(menu, "blue2 bot", Command.RIGHT)
     adjust(menu, "orange1 bot", Command.LEFT)             # Back to the chaser: nothing to keep.
     assert saved[-1].bots == {"blue2": "beast"}
-    assert choose(menu, "Start") == Request("solo", 2, 300.0, bots=(("blue2", "beast"),))
+    assert choose(menu, "Start") == Request("solo", 2, 300.0, bots=(
+        ("orange1", "chaser"), ("orange2", "chaser"), ("blue2", "beast")))
     adjust(menu, "Team size", Command.LEFT)               # A 1v1 has no blue2.
-    assert choose(menu, "Start") == Request("solo", 1, 300.0)
+    assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", "chaser"),))
     assert saved[-1].bots == {"blue2": "beast"}           # It is kept for the next 2v2.
 
 
@@ -124,13 +127,27 @@ def test_the_fetched_packs_bots_are_offered_and_kilobyte_at_a_skill(saved):
     menu = make_menu(saved)
     choose(menu, "Play against bots")
     assert all(row.selectable for row in menu.view().rows)
+    # With the pack, a car without a choice has Kilobyte, at the skill of a default.
+    default = f"rlbot:{store.KILOBYTE}?skill=7"
+    assert default_spec() == default
+    assert value(menu, "orange1 bot") == "Kilobyte"
+    assert value(menu, "orange1 skill") == "7: Gold I"
+    assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", default),))
     offered = []
     for _ in range(5):
         offered.append(value(menu, "orange1 bot"))
         adjust(menu, "orange1 bot", Command.RIGHT)
-    assert offered == ["chaser", "beast", "Kilobyte", "Nexto", "chaser"]
-    adjust(menu, "orange1 bot", Command.RIGHT)            # From beast, where that left it.
-    assert value(menu, "orange1 bot") == "Kilobyte"
+    assert offered == ["Kilobyte", "Nexto", "chaser", "beast", "Kilobyte"]
+    adjust(menu, "orange1 bot", Command.LEFT)             # From Nexto, where that left it.
+    assert saved[-1].bots == {} and value(menu, "orange1 skill") == "7: Gold I"
+    adjust(menu, "orange1 bot", Command.LEFT)
+    adjust(menu, "orange1 bot", Command.LEFT)             # The chaser is a choice here.
+    assert saved[-1].bots == {"orange1": "chaser"}
+    assert choose(menu, "Start") == Request("solo", 1, 300.0, bots=(("orange1", "chaser"),))
+    adjust(menu, "orange1 bot", Command.RIGHT)
+    adjust(menu, "orange1 bot", Command.RIGHT)
+    for _ in range(15):
+        adjust(menu, "orange1 skill", Command.RIGHT)
     assert value(menu, "orange1 skill") == "22: full strength"
     adjust(menu, "orange1 skill", Command.LEFT)
     assert value(menu, "orange1 skill") == "21: Grand Champion III"

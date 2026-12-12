@@ -99,7 +99,7 @@ import pygame  # noqa: E402
 from pygame._sdl2 import controller as sdl_controller  # noqa: E402
 from pygame._sdl2.video import Renderer, Texture, Window  # noqa: E402
 
-from .bots.registry import KINDS  # noqa: E402
+from .bots.registry import KINDS, default_spec  # noqa: E402
 from .bots.rlbot_launch import BotFailure  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import (BUTTON_COUNT, NO_CONTROLS, AnalogInput, Button, InputMode,  # noqa: E402
@@ -120,7 +120,7 @@ from .scenarios.progress import FILE_NAME as PROGRESS_FILE_NAME  # noqa: E402
 from .scenarios.progress import Progress  # noqa: E402
 from .scenarios.rules import ATTEMPT_STARTS  # noqa: E402
 from .settings import (MOUSE_BUTTONS, PAD_BUTTONS, Bindings, PlaySettings,  # noqa: E402
-                       ResolvedBindings, SettingsError, key_name, load_settings,
+                       ResolvedBindings, SettingsError, bot_seats, key_name, load_settings,
                        save_settings, settings_path)
 
 #: A trigger holds its button past this share of its travel, the stick past this deflection.
@@ -598,6 +598,11 @@ class PlayWindow:
             # The bots a scenario names, for the bodies below; the env takes them from the pack.
             named = {car.name: start.bot for scenario in pack.scenarios
                      for car, start in scenario.cars.items() if start.bot is not None}
+        elif request.kind == "solo":
+            # A car that was given no bot gets the window's: Kilobyte where the pack is.
+            default = default_spec()
+            for seat in bot_seats(request.team_size):
+                bots.setdefault(seat, default)
         elif request.kind == "host":
             self._host = HostedServer()
             lan = {"server": f"127.0.0.1:{self._host.port}", "seats": list(request.seats),
@@ -1106,7 +1111,8 @@ def parser() -> argparse.ArgumentParser:
                              "orange1=rlbot:rlgym/nexto for a bot of RLBot's pack (soccar-bots "
                              "fetch, then soccar-bots list) or "
                              "orange1=rlbot:SubparNova/KilobyteReduced?skill=7; give it once "
-                             "for each car. A car without one gets the chaser. Starts a match "
+                             "for each car. A car without one gets Kilobyte at skill 7 where "
+                             "the pack is fetched, and the chaser elsewhere. Starts a match "
                              "at once")
     session = parser.add_argument_group("settings", "the settings file, and experiment mode")
     session.add_argument("--settings", type=Path, metavar="FILE",

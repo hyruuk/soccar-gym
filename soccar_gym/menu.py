@@ -28,7 +28,8 @@ import numpy as np
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
-from .bots import BOT_NAMES, DEFAULT_BOT, store  # noqa: E402
+from .bots import BOT_NAMES, store  # noqa: E402
+from .bots.registry import DEFAULT_KILOBYTE_SKILL, default_spec  # noqa: E402
 from .camera import CameraSettings  # noqa: E402
 from .controls import Button, InputMode  # noqa: E402
 from .hud import CLOCK_BOX, FONT_FILE, TEAM_COLORS, WHITE  # noqa: E402
@@ -486,9 +487,12 @@ def _kilobyte_skill(spec: str) -> int:
     return int(skill) if skill.isdecimal() and lowest <= int(skill) <= highest else highest
 
 
-def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]]) -> list[Row]:
-    """The rows that choose ``seat``'s bot: the bot, and Kilobyte's skill when it is the bot."""
-    spec = menu.settings.bots.get(seat, DEFAULT_BOT)
+def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]],
+              default: str) -> list[Row]:
+    """The rows that choose ``seat``'s bot: the bot, and Kilobyte's skill when it is the bot.
+    A seat whose bot is ``default``, the bot of a seat without a choice, is not kept in the
+    settings."""
+    spec = menu.settings.bots.get(seat, default)
     bot = spec.partition("?")[0]
     names = dict(choices)
     names.setdefault(bot, bot)                          # A bot the file names, as written.
@@ -496,10 +500,14 @@ def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]]) -> list
 
     def choose(new: str) -> None:
         bots = {other: its for other, its in menu.settings.bots.items() if other != seat}
-        menu.change(bots=bots if new == DEFAULT_BOT else {**bots, seat: new})
+        menu.change(bots=bots if new == default else {**bots, seat: new})
 
-    rows = [Row(f"{seat} bot", names[bot],
-                adjust=lambda step: choose(specs[(specs.index(bot) + step) % len(specs)]))]
+    def change(step: int) -> None:
+        new = specs[(specs.index(bot) + step) % len(specs)]
+        # Kilobyte comes at the skill it has as the default, not at its full strength.
+        choose(f"{new}?skill={DEFAULT_KILOBYTE_SKILL}" if new == _KILOBYTE else new)
+
+    rows = [Row(f"{seat} bot", names[bot], adjust=change)]
     if bot == _KILOBYTE:
         lowest, highest = store.KILOBYTE_SKILLS
         skill = _kilobyte_skill(spec)
@@ -514,17 +522,17 @@ def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]]) -> list
 
 def solo_screen(menu: Menu) -> Screen:
     choices, more = bot_choices()
+    default = default_spec()
 
     def start() -> Request:
         settings = menu.settings
         return Request("solo", settings.team_size, settings.seconds, bots=tuple(
-            (seat, settings.bots[seat]) for seat in bot_seats(settings.team_size)
-            if seat in settings.bots))
+            (seat, settings.bots.get(seat, default)) for seat in bot_seats(settings.team_size)))
 
     def rows() -> list[Row]:
         return [*_match_rows(menu),
                 *(row for seat in bot_seats(menu.settings.team_size)
-                  for row in _bot_rows(menu, seat, choices)),
+                  for row in _bot_rows(menu, seat, choices, default)),
                 *([Row(more, selectable=False)] if more else []),
                 Row("Start", accept=start), Row("Back", accept=menu.pop)]
 
