@@ -295,6 +295,21 @@ def _play(seed, steps):
     return np.array(observations)
 
 
+@pytest.mark.parametrize("bot, times", [("beast", 2), ("chaser", 0)])
+def test_a_reset_builds_what_beast_would_build_in_its_first_step_of_play(
+        monkeypatch, bot, times):
+    from soccar_gym.simulation import MatchSimulation
+    built = []
+    real = MatchSimulation.warm_up
+    monkeypatch.setattr(MatchSimulation, "warm_up",
+                        lambda self: built.append(self.snapshot().step) or real(self))
+    env = SoccarEnv(match_seconds=5, bots={"orange1": bot})
+    env.reset(seed=1)
+    env.step(env.action_space.sample())
+    env.reset(seed=2)
+    assert built == [0] * times
+
+
 def test_the_same_seed_and_actions_play_the_same_match_and_seeds_vary_the_kickoffs():
     assert np.array_equal(_play(4, 2000), _play(4, 2000))
     assert len({tuple(_play(seed, 0)[0][9:11]) for seed in range(8)}) > 1
@@ -317,9 +332,9 @@ _MATCH_DIGEST = textwrap.dedent("""
 """)
 
 
-def test_a_1v1_replays_identically_in_another_process(team_size=1):
-    """A 1v1: with more than two cars, RocketSim steps them in an order that differs between
-    processes, and a match does not always replay."""
+@pytest.mark.parametrize("team_size", [1, 3])
+def test_a_match_replays_identically_in_another_process(team_size):
+    """A 3v3 too: every arena steps its cars in the same order (test_engine.py)."""
     runs = [subprocess.run([sys.executable, "-c", _MATCH_DIGEST, str(team_size)],
                            capture_output=True, text=True, check=True,
                            env={**os.environ, "PYTHONHASHSEED": hash_seed}).stdout

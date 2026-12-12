@@ -50,6 +50,11 @@ RECENT_SECONDS = 0.5
 #: How long a resumed match counts down before play goes on.
 RESUME_SECONDS = 3
 #: The entries a seat's queue holds at most for long; more is a client running ahead.
+#: A step's length: a server plays this often.
+STEP_SECONDS = TICKS_PER_STEP / TICKS_PER_SECOND
+#: From this many cars on Beast, a match begins with a word on how long its steps can take: in
+#: a 3v3 a step with one Beast took 16.5 ms at most, and with two or more up to 31 ms.
+SLOW_BEASTS = 2
 QUEUE_TARGET = 2
 #: Steps in a row above the target after which the queue drops its oldest entry.
 QUEUE_DEEP_STEPS = 30
@@ -474,6 +479,11 @@ class Room:
         self._report(f"match {self.match_id:08x} begins: {_describe(self.setup)}, seed "
                      f"{self.seed}" + (f", bots: {bots}" if bots else "")
                      + f"; its log: {self._log.path}")
+        beasts = list(self._simulation.bots.values()).count("beast")
+        if beasts >= SLOW_BEASTS:
+            self._report(f"{beasts} cars on beast: its turns are long, and a step in a few "
+                         f"hundred can take longer than the {1e3 * STEP_SECONDS:.1f} ms a step "
+                         "has, its frame going out late")
 
     def _play(self, now: float) -> None:
         controls, sequences, held, lost, dropped = {}, {}, [], {}, {}

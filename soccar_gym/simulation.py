@@ -158,7 +158,7 @@ class MatchSimulation:
     def warm_up(self) -> None:
         """Build ahead what the bots that read the ball's path ahead (Beast) would build in
         their first step of play, which takes RocketSim 0.7 s: for a match played at its own
-        speed with others waiting on it, a server's."""
+        speed, which would stop for it. The match is the same with and without."""
         self._arena.warm_ball_prediction()
 
     def close(self) -> None:

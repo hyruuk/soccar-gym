@@ -137,9 +137,9 @@ class SoccarEnv(gymnasium.Env):
     each kickoff, a clock that starts at the first touch, a pause after each goal, play to the
     ball's landing at 0:00, overtime on a tie, and demolished cars back after 3 s. The kickoff
     and respawn spots are drawn from the env's own random generator, seeded by ``reset``; the
-    same seed and the same actions give the same 1v1. A 2v2 or a 3v3 does not always replay:
-    RocketSim steps its cars in the order it holds them in memory, which differs from one
-    process to the next, and the match can go another way from the first time cars touch.
+    same seed and the same actions give the same match, a 2v2 and a 3v3 too: RocketSim steps
+    an arena's cars in an order that hangs on where they are in memory, and every arena here
+    is made with one order (:class:`~soccar_gym.engine.SoccarArena`).
     That holds while every bot is deterministic, as this package's are. A hosted bot is not
     taken to be: a match with one replays from its seed, its actions and the controls its
     bots returned, which each step's sample holds (:meth:`replay_bots_from`).
@@ -407,6 +407,10 @@ class SoccarEnv(gymnasium.Env):
             for car, controls in (recorded or {}).items():
                 self._simulation.set_driver(car, self._bots[car].spec,
                                             RecordedDriver(controls))
+            if "beast" in self._simulation.bots.values():
+                # Here, where a match is being set up, and not in its first kickoff's first
+                # step: 0.7 s that a match played at its own speed would stop for.
+                self._simulation.warm_up()
         self._snapshot = self._simulation.snapshot()
         self._view.start(self._snapshot)
         return self._observation(), self._info()

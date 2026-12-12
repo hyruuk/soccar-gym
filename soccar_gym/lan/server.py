@@ -30,6 +30,7 @@ import argparse
 import gc
 import importlib.metadata
 import json
+import math
 import queue
 import socket
 import sys
@@ -40,16 +41,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..match import TICKS_PER_SECOND
 from ..pacing import GIVE_UP_SECONDS, wait_for
 from ..simulation import load_homemade_arena
-from .protocol import (DEFAULT_PORT, DISCOVERY_PORT, TICKS_PER_STEP, ControlsMessage,
-                       JoinRequest, MessageReader, ProtocolError, Refusal, encode_message,
+from .protocol import (DEFAULT_PORT, DISCOVERY_PORT, ControlsMessage, JoinRequest,
+                       MessageReader, ProtocolError, Refusal, RoomStatus, encode_message,
                        is_find_query)
-from .room import Room, room_bots
+from .room import STEP_SECONDS, Room, room_bots
 
-#: A step's length: the server plays this often.
-STEP_SECONDS = TICKS_PER_STEP / TICKS_PER_SECOND
+#: The least time between two reports of steps that took longer than a step has.
+LATE_REPORT_SECONDS = 10.0
 #: How long the server keeps telling its clients it is closing before it stops.
 CLOSING_SECONDS = 0.5
 _RECEIVE_BYTES = 1 << 16
@@ -110,6 +110,7 @@ class MatchServer:
         self.is_running = True
         #: Datagrams that were not this protocol's, or carried a token no seat holds.
         self.ignored_datagrams = 0
+        self._late_steps, self._longest_step, self._late_reported_at = 0, 0.0, -math.inf
 
     def submit(self, command: str) -> None:
         """A command for the server to carry out at its next step; safe from any thread."""
@@ -152,7 +153,10 @@ class MatchServer:
         gc.freeze()
         moment = self._clock()
         while self.is_running:
+            is_playing = self.room.status is RoomStatus.PLAYING
             self.tick()
+            if is_playing:
+                self.note_step_time(self._clock() - moment, self._clock())
             moment += STEP_SECONDS
             late = self._clock() - moment
             if late > GIVE_UP_SECONDS:
@@ -161,6 +165,20 @@ class MatchServer:
             else:
                 wait_for(moment)
         self.shut_down()
+
+    def note_step_time(self, seconds: float, now: float) -> None:
+        """Count a step of play that took ``seconds``, and say so in the console when steps
+        took longer than a step has, as a slow bot's turns make them: at the first, and then
+        every :data:`LATE_REPORT_SECONDS` at the most."""
+        if seconds > STEP_SECONDS:
+            self._late_steps += 1
+            self._longest_step = max(self._longest_step, seconds)
+        if self._late_steps and now - self._late_reported_at >= LATE_REPORT_SECONDS:
+            steps = "1 step" if self._late_steps == 1 else f"{self._late_steps} steps"
+            self._report(f"{steps} took longer than the {1e3 * STEP_SECONDS:.1f} ms a step has "
+                         f"(the longest {1e3 * self._longest_step:.0f} ms): the frames went "
+                         "out late")
+            self._late_steps, self._longest_step, self._late_reported_at = 0, 0.0, now
 
     def shut_down(self) -> None:
         """End the match under way, tell the clients the server is closing, and close."""

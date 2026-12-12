@@ -94,6 +94,28 @@ def test_two_clients_play_one_match_and_one_gone_pauses_it(server, tmp_path):
     assert json.loads(log.read_text().splitlines()[-1])["how"] == "ended by the experimenter"
 
 
+def test_a_server_says_when_steps_took_longer_than_a_step_has(tmp_path):
+    said = []
+    server = MatchServer(port=0, log_folder=tmp_path, seed=5, discovery_port=None,
+                         report=said.append)
+    try:
+        server.note_step_time(0.010, 100.0)
+        assert said == []
+        server.note_step_time(0.030, 100.1)               # The first is said at once.
+        assert said == ["1 step took longer than the 16.7 ms a step has (the longest 30 ms): "
+                        "the frames went out late"]
+        for moment, seconds in ((101.0, 0.020), (105.0, 0.012), (109.0, 0.041)):
+            server.note_step_time(seconds, moment)
+        assert len(said) == 1                             # Then every ten seconds at most.
+        server.note_step_time(0.001, 110.2)
+        assert said[1:] == ["2 steps took longer than the 16.7 ms a step has (the longest "
+                            "41 ms): the frames went out late"]
+        server.note_step_time(0.001, 130.0)
+        assert len(said) == 2
+    finally:
+        server.close()
+
+
 def test_a_server_plays_the_bots_it_was_started_with_and_refuses_those_it_cannot(
         tmp_path, capsys):
     server = MatchServer(port=0, log_folder=tmp_path, seed=5, discovery_port=0,

@@ -313,8 +313,8 @@ def test_each_car_no_player_has_is_logged_with_its_bot_and_its_controls(
         tmp_path, monkeypatch, bot):
     with_kilobyte(bot, monkeypatch)
     lab = Lab(tmp_path, seed=3, bots={"orange1": bot, "orange2": "beast", "blue3": "beast"})
-    play_alone(lab, Setup(2, ("blue1",), 120), 599)
-    assert f"bots: blue2 chaser, orange1 {bot}, orange2 beast" in lab.news[-1]
+    play_alone(lab, Setup(2, ("blue1",), 120), 1499)
+    assert any(f"bots: blue2 chaser, orange1 {bot}, orange2 beast" in line for line in lab.news)
     assert f"  orange1: the bot {bot}" in lab.room.describe(lab.clock.now)
     lab.room.end(lab.clock.now)
     (log,) = tmp_path.glob("match-*.jsonl")
@@ -325,11 +325,20 @@ def test_each_car_no_player_has_is_logged_with_its_bot_and_its_controls(
     assert all(sorted(step["bot_controls"]) == ["blue2", "orange1", "orange2"]
                and sorted(step["controls"]) == ["blue1"] for step in steps)
     replay, built = replayed_without_bots(log, monkeypatch)
-    assert built == ["chaser", "chaser", "chaser"] and replay.steps == len(steps) == 600
-    # Not that every step is the log's: with more than two cars a replay can go another way
-    # from a step where cars touch (README, "Replay"), as it did in this test on Windows.
-    # Until the kickoff's countdown ends no car moves, and those steps are the log's.
-    assert not [step for step in replay.mismatched_steps if step <= 170]
+    assert built == ["chaser", "chaser", "chaser"] and len(steps) == 1500
+    assert (replay.steps, replay.mismatched_steps) == (1500, ())
+
+
+def test_a_3v3_replays_step_for_step_through_its_cars_meeting(tmp_path):
+    # This match left its log at step 858, where cars touch, in most processes that replayed
+    # it, until every arena stepped its cars in the same order (test_engine.py).
+    lab = Lab(tmp_path, seed=49)
+    play_alone(lab, Setup(3, ("blue1",), 120), 1199)
+    lab.room.end(lab.clock.now)
+    (log,) = tmp_path.glob("match-*.jsonl")
+    for _ in range(3):                                    # Each replay in an arena of its own.
+        replay = replay_match(log)
+        assert (replay.steps, replay.mismatched_steps) == (1200, ())
 
 
 def test_a_seat_handed_to_a_bot_replays_from_its_logged_controls_too(tmp_path):
@@ -392,6 +401,18 @@ def test_beasts_ball_predictor_is_built_in_the_lobby_after_the_join_is_answered(
     lab.room.ready(blue.token, lab.clock.now)
     lab.step(blue, steps=240)                             # Into the first kickoff and past it.
     assert lab.room.status is RoomStatus.PLAYING and seen == built
+
+
+@pytest.mark.parametrize("beasts, said", [(1, False), (2, True)])
+def test_a_match_with_several_beasts_begins_with_a_word_on_its_step_times(
+        tmp_path, beasts, said):
+    lab = Lab(tmp_path, bots=dict.fromkeys(["orange1", "orange2"][:beasts], "beast"))
+    blue = lab.join("blue1", setup=Setup(2, ("blue1",), 20))
+    lab.room.ready(blue.token, lab.clock.now)
+    lab.step(blue, steps=2)
+    word = ("2 cars on beast: its turns are long, and a step in a few hundred can take longer "
+            "than the 16.7 ms a step has, its frame going out late")
+    assert lab.room.status is RoomStatus.PLAYING and (word in lab.news) == said
 
 
 def test_a_room_is_given_only_bots_that_run_inside_the_match(tmp_path):

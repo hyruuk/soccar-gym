@@ -46,7 +46,6 @@ def test_client_cars_obey_their_controls_and_bots_drive_the_others():
 
 
 def test_the_same_generator_state_and_controls_play_the_same_1v1():
-    """A 1v1: with more than two cars, RocketSim does not always replay."""
     def play(seed):
         simulation = _simulation(team_size=1, seed=seed)
         controls = np.random.default_rng(1)
