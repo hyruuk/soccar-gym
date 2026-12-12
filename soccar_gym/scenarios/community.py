@@ -20,18 +20,13 @@ These packs are not curated. Nothing checks that a shot can be scored, and a sho
 another map may start somewhere odd; a shot whose ball or car starts outside this arena is left
 out, and the report says so (:class:`Report`).
 
-No pack comes with an example of a shot being scored. :func:`add_examples` looks for one on
-this computer: it plays each shot with the drivers soccar-gym has (the pilot of its own packs'
-examples, then Beast, its stronger bot), and the first that passes becomes the shot's ``demo``,
-which "Show example" plays. A shot neither passes is left without one, and so is a goalie's
-shot that neither saves: one that passes because the time ran out shows nothing. It is done here and not
-ahead of time because a driver's arithmetic differs in its last bits from one CPU to the next,
-and with it the attempt: an example is one where it was found.
+No pack comes with an example. A pack says where a shot starts and how long it lasts, not how
+it is meant to be scored (off the wall, off a touch in the air, after a dribble), so an attempt
+that merely scores would show a way in, not the shot's point.
 """
 
 from __future__ import annotations
 
-import functools
 import gzip
 import hashlib
 import io
@@ -39,18 +34,15 @@ import json
 import math
 import re
 import tarfile
-import os
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..arena_geometry import SoccarArenaDimensions
-from .demos import write_takes
 from .files import ScenarioFileError, load_pack, user_folder
 from .model import BALL_REST_Z, CAR_REST_Z
 
@@ -118,24 +110,6 @@ class Report:
         return lines
 
 
-@dataclass
-class Examples:
-    """What a search for examples came to.
-
-    :ivar shots: the shots that had none.
-    :ivar found: how many of them got one, by the driver that passes them.
-    """
-
-    shots: int = 0
-    found: Counter = field(default_factory=Counter)
-
-    def lines(self) -> list[str]:
-        found = sum(self.found.values())
-        return [f"{found} of {self.shots} shots have an example now"
-                + "".join(f", {count} by {driver}" for driver, count in self.found.items()),
-                f"{self.shots - found} have none: no driver passes them"]
-
-
 def collection_folder() -> Path:
     """Where this computer keeps the converted packs."""
     return user_folder() / COLLECTION
@@ -174,11 +148,7 @@ def remove(folder: Path | None = None) -> int:
     for path in sorted(folder.glob("*.toml")):
         if _is_converted(path):
             path.unlink()
-            _recordings(path).unlink(missing_ok=True)
             removed += 1
-    recordings = folder / _RECORDINGS
-    if recordings.is_dir() and not any(recordings.iterdir()):
-        recordings.rmdir()
     readme = folder / "README.txt"
     if readme.is_file() and readme.read_text(encoding="utf-8", errors="replace") \
             .startswith(_README_FIRST_LINE):
@@ -186,202 +156,6 @@ def remove(folder: Path | None = None) -> int:
     if not any(folder.iterdir()):
         folder.rmdir()
     return removed
-
-
-#: The community's bots that pass the most shots, the first the most: measured on 30 shots
-#: that neither the pilot nor Beast passes, of which Ripple and Nexto pass 21 each and Dice 18
-#: (Ripple in half of Nexto's time), and the next of the 15 bots tried 14.
-#: ``soccar-bots fetch`` gets them.
-BEST_BOTS = ("rlbot:rolv/ripple/1.1", "rlbot:rlgym/nexto", "rlbot:Vixt/Dice")
-
-
-def fetched_bots(bots: Iterable[str] = BEST_BOTS) -> tuple[list[str], list[str]]:
-    """Those of ``bots`` that this computer has, and those it has not."""
-    from ..bots.registry import resolve
-    there, missing = [], []
-    for spec in bots:
-        try:
-            resolve(spec)
-            there.append(spec)
-        except ValueError:
-            missing.append(spec)
-    return there, missing
-
-
-def add_examples(folder: Path | None = None, processes: int | None = None,
-                 report: Callable[[str], None] = lambda line: None,
-                 bots: Sequence[str] = (), again: bool = False) -> Examples:
-    """Look for an example of each shot of the packs a fetch wrote into ``folder``, and write
-    the ones found into the packs' files as the shots' ``demo``. A shot that has one keeps it.
-
-    Each shot is played by ``bots``, in their order, then by soccar-gym's own drivers
-    (:func:`_candidates`), and the first attempt that passes is the example. A bot of
-    ``bots`` plays as a program of its own and never the same twice, so what is kept of it is
-    the attempt itself, the controls it gave step by step, in a file under the folder's
-    ``examples``; it is kept only if the shot passes again when they are played back.
-
-    :param processes: how many processes play the shots; None for one a processor, or one
-        for every two with ``bots``, whose programs take a processor too; 1 for this one alone.
-    :param report: told how far the search is, a line at a time.
-    :param bots: the specs of the bots that are asked first (:mod:`soccar_gym.bots.registry`).
-    :param again: search for every shot, also those that have an example, which is replaced
-        or lost.
-    :raises ValueError: one of ``bots`` is not a bot this computer has.
-    """
-    from ..bots.registry import resolve
-    folder = collection_folder() if folder is None else Path(folder)
-    files = [path for path in sorted(folder.glob("*.toml")) if _is_converted(path)]
-    named = []
-    for spec in bots:
-        description = resolve(spec)
-        named.append((description.spec, description.hosted.name if description.hosted
-                      else description.id))
-    if processes is None:
-        processes = max(1, (os.cpu_count() or 1) // (2 if named else 1))
-    if again:
-        for path in files:
-            _forget_examples(path)
-    examples = Examples()
-    search = functools.partial(_examples_of, bots=tuple(named))
-    if processes <= 1:
-        found = map(search, map(str, files))
-        pool = None
-    else:
-        pool = ProcessPoolExecutor(processes)
-        found = pool.map(search, map(str, files))
-    try:
-        for done, (path, (shots, demos, takes)) in enumerate(zip(files, found, strict=True),
-                                                             start=1):
-            examples.shots += shots
-            if demos:
-                if takes:
-                    write_takes(_recordings(path), takes)
-                _write_demos(path, demos)
-                examples.found.update(demo.get("by") or demo["driver"]
-                                      for demo in demos.values())
-            if done % 20 == 0 or done == len(files):
-                report(f"{done} of {len(files)} packs: {sum(examples.found.values())} of "
-                       f"{examples.shots} shots have an example")
-    finally:
-        if pool is not None:
-            pool.shutdown()
-    return examples
-
-
-def _candidates(kind: str) -> list[dict[str, Any]]:
-    """The examples to try for a shot of a ``kind`` of pack, the cheapest first."""
-    return [{"driver": "pilot", "aim": "shot" if kind == "Striker" else "block"},
-            {"driver": "beast"}]
-
-
-#: An attempt is given up after this many steps: 100 s, more than any shot's time.
-_MAX_STEPS = 6000
-#: Where a folder of packs keeps the recorded examples, a file a pack.
-_RECORDINGS = "examples"
-
-
-def _recordings(path: Path) -> Path:
-    """The file of the recorded examples of the pack in the file ``path``."""
-    return path.parent / _RECORDINGS / f"{path.stem}.npz"
-
-
-def _examples_of(path_text: str, bots: Sequence[tuple[str, str]] = (),
-                 ) -> tuple[int, dict[str, dict[str, Any]], dict[str, Any]]:
-    """How many shots of the pack in the file have no example; the example found for each of
-    those that one was found for; and the recordings among them, by the shot's name. ``bots``
-    are asked first, each a spec and a name. Runs in a process of its own."""
-    import dataclasses
-
-    from ..simulation import load_homemade_arena
-    from .demos import Demonstration, Recorded, controls_array
-    load_homemade_arena()
-    path = Path(path_text)
-    pack = load_pack(path)
-    kind = "Goalie" if "Goalie" in pack.tags else "Striker"
-    without = [scenario for scenario in pack.scenarios if scenario.demo is None]
-    demos, takes = {}, {}
-    for scenario in without:
-        for spec, name in bots:
-            steps = _attempt_by(scenario, spec)
-            # Kept if it passes again from its controls alone, as it will be shown.
-            if steps is not None and _passes(Demonstration(scenario, Recorded.of(steps))):
-                takes[scenario.name] = controls_array(steps)
-                demos[scenario.name] = {
-                    "driver": "recorded", "file": f"{_RECORDINGS}/{path.stem}.npz",
-                    "take": scenario.name, "by": name}
-                break
-        else:
-            for demo in _candidates(kind):
-                if _passes(Demonstration(dataclasses.replace(scenario, demo=demo))):
-                    demos[scenario.name] = demo
-                    break
-    return len(without), demos, takes
-
-
-def _passes(tried: Any) -> bool:
-    """Whether the demonstration passes its shot by what the driver does: a goalie's shot that
-    only runs out of time passes with nothing done, and shows nothing."""
-    try:
-        status = tried.play(_MAX_STEPS)
-        return status.outcome == "passed" and status.reason != "time"
-    except Exception:       # noqa: BLE001
-        # A driver that fails on a shot is no example of it: Beast, which is not soccar-gym's
-        # code, divides by zero when the ball is right over a car.
-        return False
-    finally:
-        tried.simulation.close()
-
-
-def _attempt_by(scenario: Any, spec: str) -> list[Any] | None:
-    """The controls a bot gave, step by step, in an attempt at ``scenario`` that it passed
-    with the player's car; None if it did not pass, or its program failed."""
-    from . import PLAYER
-    from .attempt import attempt_simulation
-    try:
-        simulation = attempt_simulation(scenario, client_cars=(), bots={PLAYER: spec},
-                                        start="now")
-    except Exception:       # noqa: BLE001
-        return None         # Its program did not start.
-    steps = []
-    try:
-        while not simulation.has_ended and len(steps) < _MAX_STEPS:
-            simulation.step({})
-            steps.append(simulation.returned_controls[PLAYER])
-        status = simulation.snapshot().scenario
-    except Exception:       # noqa: BLE001
-        return None
-    finally:
-        simulation.close()
-    return steps if status.outcome == "passed" and status.reason != "time" else None
-
-
-def _forget_examples(path: Path) -> None:
-    """Take the examples out of a fetched pack's file, and delete its recordings."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    kept = [line for line in lines if not line.startswith("demo = ")]
-    if len(kept) != len(lines):
-        path.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
-    _recordings(path).unlink(missing_ok=True)
-
-
-def _write_demos(path: Path, demos: Mapping[str, Mapping[str, Any]]) -> None:
-    """Write each scenario's ``demo`` into the pack's file, under the scenario's name. The
-    file stays as it was if it would no longer make a pack."""
-    before = path.read_text(encoding="utf-8")
-    lines = []
-    for line in before.splitlines():
-        lines.append(line)
-        name = re.fullmatch(r'name = "([a-z0-9-]+)"', line)
-        if name and name[1] in demos:
-            values = ", ".join(f"{key} = {_quoted(value) if isinstance(value, str) else value}"
-                               for key, value in demos[name[1]].items())
-            lines.append(f"demo = {{ {values} }}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    try:
-        load_pack(path)
-    except ScenarioFileError:
-        path.write_text(before, encoding="utf-8", newline="\n")
-        raise
 
 
 def _is_converted(path: Path) -> bool:
@@ -630,9 +404,8 @@ names its pack's author, title and code. The packs are their authors' work: socc
 come with them and grants no rights over them. They are here for your own practice.
 
 They are not curated: nothing checks that a shot can be scored, and shots whose ball or car
-would start outside soccar-gym's arena were left out. `soccar-scenarios examples` looks, on
-this computer, for an example of each shot being passed: by one of soccar-gym's own drivers
-or, with --bots, by one of the community's bots, whose attempt it keeps in `examples`.
+would start outside soccar-gym's arena were left out. None comes with an example: a pack does
+not say how a shot is meant to be scored.
 
 `soccar-scenarios remove` deletes these files again, and leaves any other file alone.
 """

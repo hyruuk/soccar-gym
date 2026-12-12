@@ -14,7 +14,6 @@ import pytest
 from soccar_gym.env import SoccarEnv
 from soccar_gym.scenarios import PLAYER, community
 from soccar_gym.scenarios.cli import main
-from soccar_gym.scenarios.demos import Demonstration, read_take
 from soccar_gym.scenarios.files import collections, find, load_pack, pack_files, user_folder
 
 MEMBER = "tools-1.0/data/packs.jsonl.gz"
@@ -205,8 +204,7 @@ def test_the_command_fetches_into_the_players_folder_as_a_collection_and_removes
     printed = capsys.readouterr().out.splitlines()
     assert printed[0] == f"4 packs, 5 shots, written to {community.collection_folder()}"
     assert "left out, 1 shot: the ball starts outside this arena" in printed[1]
-    assert printed[-2].startswith("Play them from Training in soccar-play's menu")
-    assert "soccar-scenarios examples looks for them" in printed[-1]
+    assert printed[-1].startswith("Play them from Training in soccar-play's menu")
     assert community.collection_folder() == user_folder() / "community-packs"
     # A collection's packs are listed apart from the player's own, and named as any pack is.
     assert list(collections()) == ["community-packs"]
@@ -227,115 +225,3 @@ def test_the_command_fetches_into_the_players_folder_as_a_collection_and_removes
     assert collections() == {}
     with pytest.raises(SystemExit, match="soccar-scenarios: error: .*missing"):
         main(["fetch", "--from", str(tmp_path / "missing")])
-
-
-EASY = training_pack("Easy", "FFFF-1111-2222-3333", [
-    shot(ball=(0.0, 4000.0, 93.15), launch=(0.0, 0.0, 0.0), car=(0.0, 2500.0, 17.0)),   # open goal
-    shot(ball=(0.0, 1000.0, 1900.0), launch=(0.0, 0.0, 0.0), car=(0.0, -5000.0, 17.0),
-         yaw=-math.pi / 2, seconds=1.0)])                       # out of reach, facing away
-
-
-def test_an_example_is_looked_for_by_playing_each_shot_and_kept_in_its_file(tmp_path,
-                                                                            monkeypatch):
-    folder = tmp_path / "packs"
-    community.install([EASY], SOURCE, folder)
-    (folder / "mine.toml").write_text(
-        '[[scenario]]\nname = "mine"\npasses = ["goal"]\n[scenario.cars.blue1]\n'
-        'position = [0, 0, 17]\n')
-    monkeypatch.setattr(community, "_candidates",
-                        lambda kind: [{"driver": "pilot", "aim": "shot"}])
-    told = []
-    examples = community.add_examples(folder, processes=1, report=told.append)
-    assert (examples.shots, dict(examples.found)) == (2, {"pilot": 1})
-    assert told == ["1 of 1 packs: 1 of 2 shots have an example"]
-    assert examples.lines() == ["1 of 2 shots have an example now, 1 by pilot",
-                                "1 have none: no driver passes them"]
-    first, second = load_pack(folder / "easy-ffff.toml").scenarios
-    assert (first.demo, second.demo) == ({"driver": "pilot", "aim": "shot"}, None)
-    assert load_pack(folder / "mine.toml").scenarios[0].demo is None      # not a fetched pack
-    # The example found is one that passes, and a second search leaves it alone.
-    assert Demonstration(first).play().outcome == "passed"
-    again = community.add_examples(folder, processes=1)
-    assert (again.shots, dict(again.found)) == (1, {})
-    assert community.remove(folder) == 1
-
-
-def test_a_driver_that_fails_on_a_shot_is_no_example_of_it(tmp_path, monkeypatch):
-    folder = tmp_path / "packs"
-    community.install([EASY], SOURCE, folder)
-
-    def fails(self, steps=6000):
-        raise ZeroDivisionError("float division by zero")
-
-    monkeypatch.setattr(Demonstration, "play", fails)
-    examples = community.add_examples(folder, processes=1)
-    assert (examples.shots, dict(examples.found)) == (2, {})
-
-
-def test_a_goalies_shot_that_only_runs_out_of_time_gets_no_example(tmp_path, monkeypatch):
-    folder = tmp_path / "packs"
-    far = shot(ball=(0.0, 3000.0, 93.15), launch=(0.0, 0.0, 0.0), car=(0.0, -5000.0, 17.0),
-               seconds=1.0)                           # passes with nothing done, a second on
-    community.install([training_pack("Far", "ABAB-1111-2222-3333", [far], kind="Goalie")],
-                      SOURCE, folder)
-    monkeypatch.setattr(community, "_candidates",
-                        lambda kind: [{"driver": "pilot", "aim": "block"}])
-    examples = community.add_examples(folder, processes=1)
-    assert (examples.shots, dict(examples.found)) == (1, {})
-
-
-def test_a_bot_that_is_asked_first_leaves_its_passing_attempt_as_a_recording(tmp_path):
-    folder = tmp_path / "packs"
-    community.install([EASY], SOURCE, folder)
-    told = community.add_examples(folder, processes=1, bots=["beast"])
-    assert (told.shots, dict(told.found)) == (2, {"beast": 1})
-    assert told.lines()[1] == "1 have none: no driver passes them"
-    recordings = folder / "examples" / "easy-ffff.npz"
-    first, second = load_pack(folder / "easy-ffff.toml").scenarios
-    assert first.demo == {"driver": "recorded", "file": str(recordings), "take": "shot-01",
-                          "by": "beast"}
-    assert 'file = "examples/easy-ffff.npz"' in (folder / "easy-ffff.toml").read_text()
-    assert second.demo is None
-    # What is kept is the attempt: its controls, a row a step, which pass the shot again.
-    steps = read_take(recordings, "shot-01")
-    assert steps.shape[1] == 8 and steps.dtype == "float32"
-    status = Demonstration(first).play()
-    assert (status.outcome, status.reason) == ("passed", "goal")
-    assert round(status.seconds * 60) == len(steps)             # 60 steps a second
-    # Searching again forgets the examples there are, and their recordings with them.
-    again = community.add_examples(folder, processes=1, again=True)
-    assert (again.shots, dict(again.found)) == (2, {"pilot": 1})
-    assert not recordings.exists()
-    community.add_examples(folder, processes=1, bots=["beast"], again=True)
-    assert recordings.exists() and community.remove(folder) == 1
-    assert not folder.exists()                       # the recordings went with the packs
-    with pytest.raises(ValueError, match="nobody"):
-        community.add_examples(folder, bots=["nobody"])
-
-
-def test_the_command_asks_the_bots_it_is_given_and_the_best_that_were_fetched(capsys,
-                                                                             monkeypatch):
-    assert community.fetched_bots(["beast", "rlbot:no/such"]) == (["beast"], ["rlbot:no/such"])
-    community.install([EASY], SOURCE, community.collection_folder())
-    main(["examples", "--bots", "--bot", "beast", "--processes", "1"])
-    printed = capsys.readouterr().out.splitlines()
-    assert printed[0].startswith("Not on this computer, so not asked: rlbot:rolv/ripple/1.1, ")
-    assert printed[-2] == "1 of 2 shots have an example now, 1 by beast"
-    with pytest.raises(SystemExit, match="soccar-scenarios: error: .*nobody"):
-        main(["examples", "--bot", "nobody"])
-
-
-def test_the_drivers_tried_are_the_pilot_then_beast():
-    assert community._candidates("Striker") == [{"driver": "pilot", "aim": "shot"},
-                                                {"driver": "beast"}]
-    assert community._candidates("Goalie")[0] == {"driver": "pilot", "aim": "block"}
-
-
-def test_the_command_looks_for_examples(tmp_path, capsys, monkeypatch):
-    community.install([EASY], SOURCE, community.collection_folder())
-    monkeypatch.setattr(community, "_candidates",
-                        lambda kind: [{"driver": "pilot", "aim": "shot"}])
-    main(["examples", "--processes", "1"])
-    assert capsys.readouterr().out.splitlines()[-2:] == [
-        "1 of 2 shots have an example now, 1 by pilot",
-        "1 have none: no driver passes them"]
