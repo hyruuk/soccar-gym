@@ -45,6 +45,14 @@ first with one of its ``fails`` or with ``time``; a tick with both passes. A goa
 passes nor fails it puts the ball back where it started. With
 ``after_time="pass"``, ``time`` passes it instead: the scenario is to hold out, a save say.
 
+A pass or a fail can ask for how, not only for what: a *chain* is marks joined by ``then``,
+``"aerial_touch then goal"``, and holds on the tick of its last mark if its marks came in that
+order (:func:`chain_of`). After a mark that is a touch of the ball (:data:`TOUCH_MARKS`), a
+touch that is not that mark again, nor the chain's next, takes the chain back to its start: so
+the goal has to come off the touch in the air, not off a tap on the floor after it. A scenario
+that passes on ``"aerial_touch then goal"`` and fails on ``"goal"`` is failed by a goal scored
+any other way, since a tick with both passes.
+
 Where the numbers of the trick marks come from. ``carry``, ``flick`` and ``wavedash`` are as
 rocket-drills and subtr-actor, two published analysers of Rocket League play, count them. The
 others are this package's, set from what the mechanic does in RocketSim: a half-flip scripted
@@ -101,11 +109,50 @@ MARKS = ("goal", "conceded", "touch", "aerial_touch", "ball_landed", "landed", "
 #: The marks that take a ball.
 BALL_MARKS = frozenset({"goal", "conceded", "touch", "aerial_touch", "ball_landed", "save",
                         "wall_touch", "fast_aerial", "carry", "flick"})
+#: The marks that are a touch of the ball by the player's car: each comes with ``touch``.
+TOUCH_MARKS = frozenset({"touch", "aerial_touch", "wall_touch", "fast_aerial", "flick"})
+#: What joins a chain's marks in a scenario's ``passes`` and ``fails``.
+THEN = "then"
 #: What ``after_time`` may be: fail at 0:00, play on until the ball touches the floor and fail
 #: then, or pass at 0:00.
 AFTER_TIME = ("fail", "until_ball_lands", "pass")
 _NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
 _ZERO: Vector = (0.0, 0.0, 0.0)
+
+
+def chain_of(entry: str) -> tuple[str, ...]:
+    """The marks of an entry of a scenario's ``passes`` or ``fails``, in their order: one for
+    a mark, several for a chain, ``"aerial_touch then goal"``."""
+    words = entry.split()
+    if len(words) % 2 == 0 or any(word != THEN for word in words[1::2]):
+        return (entry,)                 # Not marks joined by ``then``: no mark at all.
+    return tuple(words[::2])
+
+
+class Chain:
+    """How far a chain of marks has come in an attempt (:func:`chain_of`).
+
+    :ivar steps: its marks.
+    :ivar reached: how many of them have come, in their order.
+    """
+
+    def __init__(self, entry: str) -> None:
+        self.steps = chain_of(entry)
+        self.reached = 0
+
+    def take(self, marks: frozenset[str] | set[str]) -> bool:
+        """Take a tick's marks; whether the chain holds on this tick. A chain that held
+        starts over."""
+        latest = self.steps[self.reached - 1] if self.reached else None
+        if (latest in TOUCH_MARKS and "touch" in marks and latest not in marks
+                and self.steps[self.reached] not in marks):
+            self.reached = 0            # Another touch of the ball came between.
+        if self.steps[self.reached] in marks:
+            self.reached += 1
+        if self.reached == len(self.steps):
+            self.reached = 0
+            return True
+        return False
 
 
 def _vector(value, what: str) -> Vector:
@@ -272,16 +319,20 @@ class Scenario:
         for name in ("passes", "fails"):
             marks = (getattr(self, name),) if isinstance(getattr(self, name), str) \
                 else tuple(getattr(self, name))
-            unknown = [mark for mark in marks if mark not in MARKS]
+            unknown = [mark for mark in marks if not isinstance(mark, str)
+                       or not all(step in MARKS for step in chain_of(mark))]
             if unknown:
-                raise ValueError(f"{what}: {name} {unknown} are not marks, {list(MARKS)}")
-            object.__setattr__(self, name, marks)
+                raise ValueError(f"{what}: {name} {unknown} are not marks, {list(MARKS)}, "
+                                 f"nor marks joined by {THEN!r}")
+            object.__setattr__(self, name, tuple(f" {THEN} ".join(chain_of(mark))
+                                                 for mark in marks))
         if set(self.passes) & set(self.fails):
             raise ValueError(f"{what}: {sorted(set(self.passes) & set(self.fails))} both pass "
                              f"and fail it")
-        if "gates" in self.passes + self.fails and not self.gates:
+        counted = {step for mark in self.passes + self.fails for step in chain_of(mark)}
+        if "gates" in counted and not self.gates:
             raise ValueError(f"{what}: it counts on gates and has none")
-        if self.ball is None and BALL_MARKS & set(self.passes + self.fails):
+        if self.ball is None and BALL_MARKS & counted:
             raise ValueError(f"{what}: it counts on the ball and has none")
         if self.time_limit is not None:
             limit = _number(self.time_limit, f"{what}: time_limit", 1.0 / TICKS_PER_SECOND)

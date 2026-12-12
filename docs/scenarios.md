@@ -202,6 +202,20 @@ in flight may still score), and with `after_time = "pass"` it passes instead (a 
 conceded until the time is up). A goal that neither passes nor fails puts the ball back where
 it started. A scenario without `passes` or a time limit never ends: free play.
 
+**Asking for how.** An entry of `passes` or `fails` can be a chain of marks joined by `then`:
+
+```toml
+passes = ["aerial_touch then goal"]     # a goal off a touch in the air
+fails = ["goal"]                        # a goal scored any other way
+```
+
+A chain holds on the tick of its last mark, if its marks came in that order. After a mark
+that is a touch of the ball (`touch`, `aerial_touch`, `wall_touch`, `fast_aerial`, `flick`),
+a touch that is not that mark again, nor the chain's next, takes the chain back to its start:
+the goal has to come off the touch in the air, not off a tap on the floor after it, though the
+ball may bounce on its way in. Since a tick with a pass and a fail passes, the two lines above
+fail every goal but the one asked for; the display then says "Goal, but not as asked".
+
 `carry`, `flick` and `wavedash` are counted as two published analysers of Rocket League play
 count them (rocket-drills, subtr-actor). `half_flip` and `speed_flip` are this package's own,
 set from the mechanic done in RocketSim and from what guides ask for (a speed flip's dodge 20
@@ -227,11 +241,14 @@ A scenario's `demo` names the driver that shows how it is done, with the driver'
 | `aerial` | a fast aerial at the ball | `second_jump_at`: the step of the second jump; `cruise` |
 | `carry` | keeps the ball on the roof, through the gates if there are any | `flick_at`: the step it flicks on |
 | `speed_flip` | a speed flip, then at the ball or the next gate | `degrees`: the dodge's angle |
+| `aerial_shot` | meets a ball in the air and knocks it at the goal: drives up, takes off once a short enough flight gets it behind the ball, and flies there at the soonest moment its boost allows, worked out again every step | `max_flight`: the longest flight it takes off for, s; `jumps`: 1 or 2; `behind`: how far behind the ball it aims, uu; `aim_height`: how high in the goal it sends the ball; `effort`, `ground_speed`, `wait` |
 | `beast` | Beast, the built-in bot, plays the scenario as it plays a match | |
 | `recorded` | gives again, step by step, the controls of an attempt that was played | `file`: a file of recordings, from the pack's folder; `take`: the recording's name in it; `by`: whose attempt it is, shown with the example |
 
-The `pilot` goes by what it sees, so it may well pass a scenario of your own; the others repeat
-fixed steps and fit the starts they were written for. A driver shows that a scenario can be
+The `pilot` and `aerial_shot` go by what they see, so they may well pass a scenario of your
+own; the others repeat fixed steps and fit the starts they were written for. The settings of
+the `aerial-shots` pack's examples were found by trying a grid of them in the simulation and
+keeping, for each scenario, one whose neighbours pass too. A driver shows that a scenario can be
 passed, not how well it can be played.
 
 ## The packs that come with it
@@ -258,11 +275,28 @@ passed, not how well it can be played.
   Gamer Guides), which agree on the order more than on the rank. What those lists teach
   later is not in the pack yet: air dribbles, double taps, ceiling shots, flip resets; nor
   is carrying the ball round a bend, for which no scripted solution passes yet.
+- `aerial-shots`: shots off a touch in the air. Every scenario passes on
+  `aerial_touch then goal` and fails on any other goal, so the rule asks for the aerial and
+  not only for the goal:
+
+  | scenario | the ball | the example's flight |
+  |---|---|---|
+  | `jump-shot` | hangs 330 uu up, before the goal | one jump, 1 s |
+  | `low-aerial` | hangs 600 uu up | one jump and the boost |
+  | `high-aerial` | hangs 1000 uu up | takes off early |
+  | `from-the-side` | hangs 700 uu up, 900 uu off the middle | comes at it on the goal's line |
+  | `dropping-ball` | drops from 1500 uu | meets it on its way down |
+  | `lob-ahead` | is lobbed from the floor toward the goal | catches up with it in the air |
+  | `cross` | flies across the goal's mouth | meets it in front of the goal |
+  | `fast-aerial-shot` | hangs 1300 uu up, 5 s; passes on `fast_aerial then goal` | two jumps on the way up |
+
+  A ball that hangs stays where it is until it is touched, so there is no way to score it
+  but off a jump; a moving one can be let down and driven in, which fails the attempt.
 - `free-play`: the pitch, the ball, all the boost you want; nothing to pass or fail.
 
 A test plays every scenario's example and checks that it passes, in the simulation and through
-the env's analog actions, that doing nothing fails, and, in `mechanics`, that the plain way
-round the mechanic fails too.
+the env's analog actions, that doing nothing fails, and, in `mechanics` and `aerial-shots`,
+that the plain way round the mechanic fails too.
 
 ## Community packs
 

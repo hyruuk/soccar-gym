@@ -11,7 +11,9 @@ import pytest
 
 from soccar_gym.controls import NO_CONTROLS, Controls
 from soccar_gym.match import TICKS_PER_SECOND, Car, Phase, Team
+from soccar_gym.hud import scenario_hud_for
 from soccar_gym.scenarios import PLAYER, BallStart, CarStart, Gate, Scenario
+from soccar_gym.scenarios.model import Chain, chain_of
 from soccar_gym.scenarios.attempt import attempt_simulation
 from soccar_gym.scenarios.rules import ScenarioRules
 from soccar_gym.scenarios.watch import ScenarioEvents, crosses
@@ -199,3 +201,97 @@ def test_an_attempt_replays_from_its_controls_in_another_process():
     first, second = run("1"), run("2")
     assert first == second
     assert len(first.split()[0]) == len(hashlib.sha256().hexdigest())
+
+
+def aerial_shot(**changes):
+    """A ball hanging in the air: to be scored off a touch in the air, and no other way."""
+    return open_goal(**{**dict(name="aerial-shot", ball=BallStart((0.0, 3000.0, 600.0)),
+                               passes=("aerial_touch then goal",), fails=("goal",)), **changes})
+
+
+def ticked(rules, *marks):
+    """Tick ``rules`` once with ``marks``; the attempt's outcome and reason after it."""
+    rules.tick(ScenarioEvents(marks=frozenset(marks)))
+    return rules.outcome, rules.reason
+
+
+def test_a_chain_holds_when_its_marks_come_in_their_order():
+    assert chain_of("goal") == ("goal",)
+    assert chain_of("  aerial_touch  then   goal ") == ("aerial_touch", "goal")
+    chain = Chain("carry then flick then goal")
+    told = [chain.take(marks) for marks in (
+        {"goal"}, {"flick", "touch"}, {"carry"}, {"touch"}, set(), {"flick", "touch"}, set(),
+        {"goal"}, {"goal"})]
+    # Neither the goal nor the flick counts before the carry; the ball riding on the roof
+    # touches the car and breaks nothing; and a chain that held starts over.
+    assert told == [False] * 7 + [True, False]
+
+
+def test_another_touch_of_the_ball_takes_a_chain_back_to_its_start():
+    chain = Chain("aerial_touch then goal")
+    assert not chain.take({"touch", "aerial_touch"})
+    assert not chain.take({"touch", "aerial_touch"})            # again in the air: still on
+    assert not chain.take({"ball_landed"}) and chain.reached == 1
+    assert not chain.take({"touch"}) and chain.reached == 0     # a tap on the floor
+    assert not chain.take({"goal"})
+    assert not chain.take({"touch", "aerial_touch", "fast_aerial"})
+    assert chain.take({"goal"})
+
+
+def test_a_scenario_names_marks_and_chains_of_marks_and_nothing_else():
+    scenario = aerial_shot(passes=("fast_aerial   then goal", "save"))
+    assert scenario.passes == ("fast_aerial then goal", "save")
+    for passes in (("aerial_touch then",), ("then goal",), ("aerial_touch goal",),
+                   ("magic then goal",), ("aerial_touch and goal",), (3,)):
+        with pytest.raises(ValueError, match="are not marks, .* nor marks joined by 'then'"):
+            aerial_shot(passes=passes)
+    with pytest.raises(ValueError, match="both pass and fail"):
+        aerial_shot(fails=("aerial_touch then goal",))
+    with pytest.raises(ValueError, match="counts on the ball and has none"):
+        aerial_shot(ball=None, fails=(), after_time="fail")
+    with pytest.raises(ValueError, match="counts on gates and has none"):
+        aerial_shot(passes=("gates then goal",))
+
+
+def test_a_goal_off_a_touch_in_the_air_passes_and_a_goal_scored_another_way_fails():
+    rules = ScenarioRules(aerial_shot(), start="now")
+    assert ticked(rules, "touch", "aerial_touch") == (None, "")
+    assert ticked(rules, "ball_landed") == (None, "")
+    assert ticked(rules, "goal") == ("passed", "aerial_touch then goal")
+    assert rules.tick_marks == {"goal"}                 # the marks stay the marks
+    rules = ScenarioRules(aerial_shot(), start="now")
+    ticked(rules, "touch", "aerial_touch")
+    ticked(rules, "touch")                              # then pushed in along the floor
+    assert ticked(rules, "goal") == ("failed", "goal")
+    rules = ScenarioRules(aerial_shot(), start="now")
+    assert ticked(rules, "goal") == ("failed", "goal")
+
+
+def test_the_display_says_how_a_chain_ended_an_attempt():
+    def caption(*ticks):
+        rules = ScenarioRules(aerial_shot(), start="now")
+        for marks in ticks:
+            rules.tick(ScenarioEvents(marks=frozenset(marks)))
+        return scenario_hud_for(rules.status(), rules.state(), 100.0).caption
+
+    assert caption({"touch", "aerial_touch"}, {"goal"}) \
+        == "Touched the ball in the air, then goal  0.02 s"
+    assert caption({"goal"}) == "Goal, but not as asked"
+    # A fail that no pass asks for another way is said as it is.
+    rules = ScenarioRules(open_goal(passes=("goal",), fails=("ball_landed",)), start="now")
+    rules.tick(ScenarioEvents(marks=frozenset({"ball_landed"})))
+    assert scenario_hud_for(rules.status(), rules.state(), 100.0).caption == "The ball landed"
+
+
+def test_a_real_aerial_touch_then_goal_passes_in_the_simulation():
+    from soccar_gym.scenarios.demos import AerialShot, DriveAtBall
+    scenario = aerial_shot(ball=BallStart((0.0, 3400.0, 600.0)), time_limit=6.0,
+                           cars={PLAYER: CarStart((0.0, 1200.0, 17.0), yaw=FACING_ORANGE)},
+                           after_time="until_ball_lands")
+    for driver, outcome in ((AerialShot(max_flight=1.5), ("passed", "aerial_touch then goal")),
+                            (DriveAtBall(), ("failed", "time"))):
+        simulation = attempt_simulation(scenario, start="now")
+        while not simulation.has_ended:
+            simulation.step({PLAYER: driver.controls(simulation.snapshot())})
+        status = simulation.snapshot().scenario
+        assert (status.outcome, status.reason) == outcome

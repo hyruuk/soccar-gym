@@ -1,0 +1,154 @@
+# The third pack: shots off a touch in the air. A scenario is passed by a goal that comes off
+# an aerial touch, and failed by a goal scored any other way: the rule asks for how.
+# Lengths in uu, speeds in uu/s, angles in degrees; yaw 90 faces orange's goal (+y).
+# A ball without a velocity hangs where it is until it is touched.
+
+[pack]
+title = "Aerial shots"
+description = "Meet the ball in the air and score off that touch: still balls, then moving ones."
+
+[[scenario]]
+name = "jump-shot"
+title = "Jump shot"
+instructions = "The ball hangs low: jump into it and score"
+demo = { driver = "aerial_shot", max_flight = 1.0 }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 6
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 3600, 330]
+
+[scenario.cars.blue1]
+position = [0, 1800, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "low-aerial"
+title = "Low aerial"
+instructions = "Jump, pull up, boost: hit the ball in the air, into the goal"
+demo = { driver = "aerial_shot", max_flight = 1.5 }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 6
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 3400, 600]
+
+[scenario.cars.blue1]
+position = [0, 1200, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "high-aerial"
+title = "High aerial"
+instructions = "Higher: take off early and fly to it"
+demo = { driver = "aerial_shot", max_flight = 2.2, behind = 150, aim_height = 150, effort = 0.85 }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 7
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 3200, 1000]
+
+[scenario.cars.blue1]
+position = [0, 500, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "from-the-side"
+title = "From the side"
+instructions = "The ball hangs to the side: come at it on the goal's line"
+demo = { driver = "aerial_shot", behind = 120, aim_height = 150 }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 7
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [900, 3300, 700]
+
+[scenario.cars.blue1]
+position = [-400, 800, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "dropping-ball"
+title = "Dropping ball"
+instructions = "The ball drops: meet it before it is down, or off its bounce"
+demo = { driver = "aerial_shot", max_flight = 1.2, behind = 150, aim_height = 150 }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 6
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 3300, 1500]
+velocity = [0, 0, -1]
+
+[scenario.cars.blue1]
+position = [0, 600, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "lob-ahead"
+title = "Lob ahead"
+instructions = "A lob toward the goal: catch up and hit it in the air"
+demo = { driver = "aerial_shot", behind = 60 }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 6
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 1500, 93.15]
+velocity = [0, 600, 1000]
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "cross"
+title = "Cross"
+instructions = "The ball comes across the goal: meet it in the air"
+demo = { driver = "aerial_shot" }
+passes = ["aerial_touch then goal"]
+fails = ["goal"]
+time_limit = 6
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [-2200, 3600, 200]
+velocity = [800, 0, 900]
+
+[scenario.cars.blue1]
+position = [0, 1000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "fast-aerial-shot"
+title = "Fast aerial shot"
+instructions = "High and soon: jump twice on the way up to get there in time"
+demo = { driver = "aerial_shot", jumps = 2, max_flight = 2.2, behind = 120, aim_height = 150, ground_speed = 1400 }
+passes = ["fast_aerial then goal"]
+fails = ["goal"]
+time_limit = 5
+after_time = "until_ball_lands"
+
+[scenario.ball]
+position = [0, 3000, 1300]
+
+[scenario.cars.blue1]
+position = [0, 600, 17]
+yaw = 90

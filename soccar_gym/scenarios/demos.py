@@ -138,17 +138,174 @@ class Pilot:
         # while the nose is there and it asks for more than half of what the boost gives.
         line = offset / np.linalg.norm(offset)
         wanted = 2.5 * (self._cruise * line - velocity) + [0.0, 0.0, _GRAVITY]
-        size = float(np.linalg.norm(wanted))
-        lead = wanted / size
-        angular = np.asarray(car.angular_velocity, float)
-        pitch_error = math.asin(_clamp(lead @ car.up))
-        yaw_error = math.asin(_clamp(lead @ car.right))
-        # Pitch up turns the car against its right axis, and a roll against its forward one.
-        pitch = _clamp(4.0 * pitch_error + 0.9 * (angular @ car.right))
-        yaw = _clamp(4.0 * yaw_error - 0.9 * (angular @ car.up))
-        roll = _clamp(-2.0 * car.roll + 0.5 * (angular @ car.forward))
+        pitch, yaw, roll, boost = _flight(car, wanted)
         return Controls(throttle=1.0, pitch=pitch, yaw=yaw, roll=roll, jump=ticks < 24,
-                        boost=lead @ car.forward > 0.8 and size > _BOOST / 2)
+                        boost=boost)
+
+
+def _flight(car, wanted: np.ndarray) -> tuple[float, float, float, bool]:
+    """The pitch, yaw and roll that turn a flying car's nose along ``wanted``, the acceleration
+    it is to have, wheels down; and whether to boost: while the nose is there and ``wanted``
+    is more than half of what the boost gives."""
+    size = float(np.linalg.norm(wanted))
+    lead = wanted / size
+    angular = np.asarray(car.angular_velocity, float)
+    pitch_error = math.asin(_clamp(lead @ car.up))
+    yaw_error = math.asin(_clamp(lead @ car.right))
+    # Pitch up turns the car against its right axis, and a roll against its forward one.
+    pitch = _clamp(4.0 * pitch_error + 0.9 * (angular @ car.right))
+    yaw = _clamp(4.0 * yaw_error - 0.9 * (angular @ car.up))
+    roll = _clamp(-2.0 * car.roll + 0.5 * (angular @ car.forward))
+    return pitch, yaw, roll, bool(lead @ car.forward > 0.8 and size > _BOOST / 2)
+
+
+def _ball_after(ball, seconds: float) -> np.ndarray:
+    """Where the ball will be in ``seconds`` if nothing touches it: where it is, if it hangs
+    still in the air; else along its fall, with its bounces off the floor (roughly: a bounce
+    keeps 0.6 of its speed up and 0.8 of its speed over the floor), walls left out."""
+    position = np.asarray(ball.position, float).copy()
+    velocity = np.asarray(ball.velocity, float).copy()
+    if not velocity.any():
+        return position
+    floor = 93.15
+    for _ in range(8):
+        # The time to the floor: floor = z + vz t - g/2 t^2.
+        root = velocity[2] ** 2 + 2.0 * _GRAVITY * max(position[2] - floor, 0.0)
+        to_floor = (velocity[2] + math.sqrt(root)) / _GRAVITY
+        step = min(seconds, to_floor)
+        position += velocity * step + [0.0, 0.0, -0.5 * _GRAVITY * step * step]
+        velocity[2] -= _GRAVITY * step
+        seconds -= step
+        if seconds <= 1e-9:
+            break
+        position[2] = floor
+        velocity *= [0.8, 0.8, -0.6]
+        if velocity[2] < 60.0:                  # It rolls from here on.
+            position += velocity * [1.0, 1.0, 0.0] * seconds
+            break
+    return position
+
+
+class AerialShot:
+    """Meets a ball in the air and knocks it at orange's goal. The point it hits from is
+    behind the ball, on the line from the goal through where the ball will be; it gets there
+    at the soonest moment its boost allows, which it works out again every step: the steady
+    acceleration that takes it from where and how fast it is to that point at that moment is
+    within what the boost gives. On the floor it drives at that point until a flight of at
+    most ``max_flight`` seconds would do, and it is lined up: then it jumps, turns its nose
+    along that acceleration and burns. After the hit it levels out to land on its wheels, and
+    leaves the ball alone.
+
+    :param behind: how far behind the ball's centre the point it flies at is, uu.
+    :param max_flight: the longest flight it takes off for, seconds.
+    :param jumps: 1, or 2 for a second jump on the way up (a fast aerial).
+    :param aim_height: how high in the goal it sends the ball, uu.
+    :param effort: how much of the boost's acceleration a flight may count on, of 1.
+    :param ground_speed: the speed it drives at before it takes off, uu/s.
+    :param wait: the steps it stands still before it sets off: for a ball that takes its time.
+    """
+
+    def __init__(self, behind: float = 100.0, max_flight: float = 1.8, jumps: int = 1,
+                 aim_height: float = 300.0, effort: float = 1.0,
+                 ground_speed: float = 1800.0, wait: int = 0) -> None:
+        if jumps not in (1, 2):
+            raise ValueError("jumps: 1 or 2")
+        self._behind, self._max_flight, self._jumps = behind, max_flight, jumps
+        self._aim_height, self._effort, self._ground_speed = aim_height, effort, ground_speed
+        self._wait = wait
+        self._step = -1
+        self._air_steps: int | None = None
+        self._flight_left: float | None = None
+        self._hit = False
+
+    def _point(self, ball, seconds: float) -> np.ndarray:
+        """The point to be at in ``seconds``: behind the ball as it will be, from the goal."""
+        centre = _ball_after(ball, seconds)
+        to_goal = _ORANGE_GOAL * [1.0, 1.0, 0.0] + [0.0, 0.0, self._aim_height] - centre
+        return centre - self._behind * to_goal / np.linalg.norm(to_goal)
+
+    def _needed(self, ball, position, velocity, seconds: float) -> np.ndarray:
+        """The steady acceleration, gravity made up for, that takes the car to its point in
+        ``seconds``."""
+        return (2.0 * (self._point(ball, seconds) - position - velocity * seconds)
+                / (seconds * seconds) + [0.0, 0.0, _GRAVITY])
+
+    def _soonest(self, ball, position, velocity, moments) -> float | None:
+        """The first of ``moments`` (seconds from now) the boost can make, or None."""
+        most = self._effort * _BOOST
+        for seconds in moments:
+            if float(np.linalg.norm(self._needed(ball, position, velocity, seconds))) <= most:
+                return float(seconds)
+        return None
+
+    def controls(self, snapshot) -> Controls:
+        self._step += 1
+        car, ball = snapshot.car(PLAYER), snapshot.ball
+        position = np.asarray(car.position, float)
+        velocity = np.asarray(car.velocity, float)
+        self._hit = self._hit or car.touched_ball
+        if self._hit:
+            if car.is_on_ground:
+                return Controls()
+            # Nose level along the way it goes, wheels down, to come down on them.
+            ahead = velocity * [1.0, 1.0, 0.0]
+            ahead = ahead if ahead.any() else np.asarray(car.forward, float) * [1.0, 1.0, 0.0]
+            pitch, yaw, roll, _ = _flight(car, ahead / np.linalg.norm(ahead))
+            return Controls(pitch=pitch, yaw=yaw, roll=roll)
+        if self._step < self._wait:
+            return Controls()
+        if self._air_steps is None:
+            # On the floor: at the point as it will be when the car is under it; and up, once
+            # a short enough flight would get there, with what the jumps give on the way up.
+            seconds = 0.0
+            for _ in range(5):
+                target = self._point(ball, seconds)
+                flat = float(np.linalg.norm((target - position)[:2]))
+                seconds = min(flat / max(float(np.linalg.norm(velocity)), self._ground_speed),
+                              4.0)
+            steer, flat = _steer_at(car, target)
+            lined_up = abs(steer) < 0.15
+            if car.is_on_ground and lined_up and target[2] > 200:
+                lifted = velocity + [0.0, 0.0, 300.0 * self._jumps + 150.0]
+                flight = self._soonest(ball, position, lifted,
+                                       np.arange(0.3, self._max_flight + 1e-9, 0.05))
+                if flight is not None:
+                    self._air_steps, self._flight_left = 0, flight
+                    return Controls(throttle=1.0, jump=True, pitch=1.0)
+            forward = float(velocity @ car.forward)
+            return Controls(throttle=1.0 if forward < self._ground_speed else 0.0, steer=steer,
+                            boost=lined_up and forward < self._ground_speed - 300)
+        self._air_steps += 1
+        steps = self._air_steps
+        if car.is_on_ground and steps > 30:
+            self._air_steps = None              # Missed and down again: another go.
+            return Controls(throttle=1.0)
+        # The moment of the hit, from the one worked out a step ago: the soonest that can be
+        # made now, near it; else the one that asks the least.
+        around = max(self._flight_left - 1 / 60, 1 / 60)
+        near = [around + shift / 60 for shift in range(-4, 5) if around + shift / 60 > 0.04]
+        flight = self._soonest(ball, position, velocity, near)
+        if flight is None:
+            flight = min(near + [around + 0.25, around + 0.5], key=lambda seconds: float(
+                np.linalg.norm(self._needed(ball, position, velocity, seconds))))
+        self._flight_left = flight
+        needed = self._needed(ball, position, velocity, flight)
+        if flight < 0.12:
+            # Too near for the sum to mean much: nose at the point, and on.
+            needed = self._point(ball, flight) - position
+        pitch, yaw, roll, _ = _flight(car, needed)
+        size = float(np.linalg.norm(needed))
+        # The boost burns once the nose is where it has to push: sooner, it would only
+        # drive the car on under the ball.
+        boost = needed @ car.forward > 0.9 * size and size > 0.5 * _BOOST
+        if self._jumps == 2:
+            # A second jump with the stick let go, or it would be a dodge.
+            if steps == 12:
+                return Controls(throttle=1.0, boost=boost)
+            if steps in (13, 14):
+                return Controls(throttle=1.0, boost=boost, jump=True)
+        return Controls(throttle=1.0, pitch=pitch, yaw=yaw, roll=roll, boost=bool(boost),
+                        jump=steps < 12)
 
 
 def _steer_at(car, target) -> tuple[float, float]:
@@ -446,7 +603,7 @@ class BotAtTheWheel:
 DRIVERS: Mapping[str, type] = {
     "pilot": Pilot, "drive_at_ball": DriveAtBall, "dodge_shot": DodgeShot,
     "half_flip": HalfFlip, "wavedash": Wavedash, "aerial": Aerial, "carry": Carry,
-    "speed_flip": SpeedFlip, "recorded": Recorded,
+    "speed_flip": SpeedFlip, "aerial_shot": AerialShot, "recorded": Recorded,
 }
 #: The built-in bots a scenario's ``demo`` can name as well, which take no parameters.
 BOT_DRIVERS = ("beast",)

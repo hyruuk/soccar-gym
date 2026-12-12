@@ -13,7 +13,7 @@ from types import MappingProxyType
 
 from ..match import (COUNTDOWN_TICKS, TEAMS, ArenaChanges, Car, MatchState, Phase, Team,
                      TickEvents)
-from .model import Scenario, ScenarioStatus
+from .model import Chain, Scenario, ScenarioStatus, chain_of
 
 #: How an attempt starts: on the player's first input, after a countdown, or at once.
 ATTEMPT_STARTS = ("input", "countdown", "now")
@@ -30,7 +30,7 @@ class ScenarioRules:
     :ivar phase: where the attempt is.
     :ivar score: each team's goals in the attempt.
     :ivar outcome: ``"passed"`` or ``"failed"`` once it is over.
-    :ivar reason: the mark that ended it.
+    :ivar reason: the mark that ended it, or the chain of marks, as the scenario names it.
     :ivar tick_marks: the marks of the latest tick, the rules' own (``gates``, ``time``)
         included.
     """
@@ -57,6 +57,8 @@ class ScenarioRules:
         self.outcome: str | None = None
         self.reason = ""
         self.tick_marks: frozenset[str] = frozenset()
+        self._chains = {entry: Chain(entry) for entry in scenario.passes + scenario.fails
+                        if len(chain_of(entry)) > 1}
 
     @property
     def physics_runs(self) -> bool:
@@ -120,6 +122,8 @@ class ScenarioRules:
                                                or events.ball_on_ground or not self._ball_moves):
                 marks.add("time")
         self.tick_marks = frozenset(marks)
+        # A chain that holds on this tick counts as its own entry does.
+        marks.update([entry for entry, chain in self._chains.items() if chain.take(marks)])
         passed = [mark for mark in self.scenario.passes if mark in marks]
         failed = [mark for mark in self.scenario.fails if mark in marks]
         if "time" in marks:

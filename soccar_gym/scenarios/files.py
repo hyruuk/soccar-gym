@@ -63,7 +63,7 @@ from .model import BallStart, CarStart, Gate, Scenario
 #: The packs that come with soccar-gym.
 BUILT_IN_FOLDER = Path(__file__).resolve().parent / "packs"
 #: Those of them that teach, in the order they teach in; any other comes after, by name.
-TEACHING_ORDER = ("basics", "mechanics")
+TEACHING_ORDER = ("basics", "mechanics", "aerial-shots")
 _PACK_KEYS = {"title", "description", "author", "tags", "source"}
 _SCENARIO_KEYS = {"name", "title", "instructions", "passes", "fails", "time_limit",
                   "after_time", "boost", "unlimited_boost", "pads", "ball_cam", "demo", "ball",

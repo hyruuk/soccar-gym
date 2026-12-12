@@ -19,7 +19,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 from .match import TICKS_PER_SECOND, Car, MatchState, Phase, Team  # noqa: E402
-from .scenarios.model import ScenarioStatus  # noqa: E402
+from .scenarios.model import ScenarioStatus, chain_of  # noqa: E402
 
 FONT_FILE = Path(__file__).resolve().parent / "fonts" / "RussoOne-Regular.ttf"
 #: GO! stays up this long after a kickoff goes live.
@@ -115,7 +115,7 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float) ->
         label += f"  {status.gates_passed}/{len(scenario.gates)}"
     values = dict(scores=False, label=label, caption_size=30)
     if status.outcome is not None:
-        reason = REASONS.get(status.reason, status.reason)
+        reason = _reason(status)
         if status.outcome == "passed":
             return Hud(0, 0, clock, boost, "PASSED", None, f"{reason}  {status.seconds:.2f} s",
                        banner_color=PASSED, **values)
@@ -127,6 +127,17 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float) ->
         return Hud(0, 0, clock, boost, scenario.title or scenario.name, None,
                    scenario.instructions, banner_size=64, **values)
     return Hud(0, 0, clock, boost, **values)
+
+
+def _reason(status: ScenarioStatus) -> str:
+    """Why the attempt ended, in words: a chain's marks in their order, and, for what failed
+    it only because it did not come the way a pass asks, that it did not."""
+    steps = chain_of(status.reason)
+    said = [REASONS.get(step, step) for step in steps]
+    text = ", then ".join([said[0], *(word[0].lower() + word[1:] for word in said[1:])])
+    asked = any(len(chain_of(entry)) > 1 and chain_of(entry)[-1] == status.reason
+                for entry in status.scenario.passes)
+    return f"{text}, but not as asked" if status.outcome == "failed" and asked else text
 
 
 def _whole_seconds(ticks: int) -> int:

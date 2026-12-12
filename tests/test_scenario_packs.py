@@ -7,7 +7,8 @@ import pytest
 from scripted import Aerial, Carry, DriveAtBall, HalfFlip, Pilot, SpeedFlip, Wavedash, fly
 
 from soccar_gym.env import SoccarEnv
-from soccar_gym.scenarios.demos import (BotAtTheWheel, Demonstration, Recorded, analog_action,
+from soccar_gym.scenarios.demos import (AerialShot, BotAtTheWheel, Demonstration, Recorded,
+                                        analog_action,
                                         controls_array, driver_for, make_driver, read_take,
                                         write_takes)
 
@@ -27,6 +28,8 @@ PLAIN_WAYS = {
     "mechanics/speed-flip": {
         "a diagonal flip left to turn": lambda: SpeedFlip(cancel=False),
         "a flip straight ahead, cancelled": lambda: SpeedFlip(degrees=0.0)},
+    "aerial-shots/lob-ahead": {"driving it in along the floor": DriveAtBall},
+    "aerial-shots/fast-aerial-shot": {"an aerial with one jump": lambda: AerialShot(jumps=1)},
     "mechanics/kickoff": {
         "driving": lambda: SpeedFlip(flip=False),
         "a front flip": lambda: SpeedFlip(degrees=0.0, cancel=False),
@@ -58,7 +61,7 @@ def test_a_mechanics_scenario_is_not_passed_the_plain_way(name, way):
     assert flown.outcome == "failed", (flown.reason, flown.seconds)
 
 
-@pytest.mark.parametrize("pack", ["basics", "mechanics"])
+@pytest.mark.parametrize("pack", ["basics", "mechanics", "aerial-shots"])
 def test_the_demonstrations_pass_through_the_envs_analog_actions_too(pack):
     env = SoccarEnv(scenario=pack, input_mode="analog", attempt_start="now")
     for place, scenario in enumerate(env.pack.scenarios):
@@ -157,6 +160,36 @@ def test_a_built_in_bot_can_be_a_scenarios_example_and_then_drives_the_players_c
     assert shown.simulation.returned_controls[PLAYER] is not None
     with pytest.raises(ValueError, match="has no example"):
         Demonstration(dataclasses.replace(scenario, demo=None))
+
+
+def test_the_aerial_shots_pack_asks_for_a_goal_off_a_touch_in_the_air():
+    pack = load_pack(BUILT_IN_FOLDER / "aerial-shots.toml")
+    assert [scenario.name for scenario in pack.scenarios] == [
+        "jump-shot", "low-aerial", "high-aerial", "from-the-side", "dropping-ball", "lob-ahead",
+        "cross", "fast-aerial-shot"]
+    for scenario in pack.scenarios:
+        asked = "fast_aerial" if scenario.name == "fast-aerial-shot" else "aerial_touch"
+        assert (scenario.passes, scenario.fails) == ((f"{asked} then goal",), ("goal",))
+        assert scenario.demo["driver"] == "aerial_shot"
+    # The still balls hang until they are touched: no way to score but off a jump.
+    assert [scenario.name for scenario in pack.scenarios
+            if not any(scenario.ball.velocity)] == ["jump-shot", "low-aerial", "high-aerial",
+                                                    "from-the-side", "fast-aerial-shot"]
+
+
+def test_the_aerial_shot_driver_reads_a_balls_fall_and_bounce_and_takes_one_or_two_jumps():
+    from types import SimpleNamespace
+
+    from soccar_gym.scenarios.demos import _ball_after
+    hanging = SimpleNamespace(position=(0.0, 0.0, 600.0), velocity=(0.0, 0.0, 0.0))
+    assert tuple(_ball_after(hanging, 2.0)) == (0.0, 0.0, 600.0)
+    falling = SimpleNamespace(position=(0.0, 0.0, 743.15), velocity=(100.0, 0.0, 0.0))
+    assert _ball_after(falling, 1.0) == pytest.approx((100.0, 0.0, 418.15))
+    # Down after 1.414 s at 919 uu/s; up again at 0.6 of that.
+    after = _ball_after(falling, 2.0)
+    assert after[2] == pytest.approx(93.15 + 0.6 * 919.24 * 0.5858 - 325 * 0.5858 ** 2, abs=1.0)
+    with pytest.raises(ValueError, match="jumps: 1 or 2"):
+        AerialShot(jumps=3)
 
 
 def test_the_mechanics_pack_teaches_in_the_order_of_the_ranks():
