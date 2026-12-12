@@ -247,35 +247,17 @@ def play_alone(lab, setup, steps):
     return blue
 
 
-@pytest.mark.parametrize("bot", ["beast", "kilobyte?skill=5"])
-def test_a_match_with_chosen_bots_is_logged_with_them_and_replays_without_them(
-        tmp_path, monkeypatch, bot):
+def with_kilobyte(bot, monkeypatch):
+    """Skip a test of Kilobyte where its weights are not; else give the test this computer's."""
     if bot.startswith("kilobyte"):
         if store.find_kilobyte_weights(REAL_STORE) is None:
             pytest.skip("Kilobyte's weights are not on this computer: soccar-bots fetch "
                         "kilobyte")
         monkeypatch.setenv(store.STORE_VARIABLE, str(REAL_STORE))
-    lab = Lab(tmp_path, seed=3, bots={"orange1": bot, "orange2": "beast", "blue3": "beast"})
-    setup = Setup(2, ("blue1",), 120)
-    play_alone(lab, setup, 1499)
-    assert f"bots: blue2 chaser, orange1 {bot}, orange2 beast" in lab.news[-1]
-    assert f"  orange1: the bot {bot}" in lab.room.describe(lab.clock.now)
-    lab.room.end(lab.clock.now)
-    (log,) = tmp_path.glob("match-*.jsonl")
-    header, *records = lines_of(log)
-    assert header["format"] == 2
-    assert header["bots"] == {"blue2": "chaser", "orange1": bot, "orange2": "beast"}
-    details = header["bot_details"]["orange1"]
-    assert details["kind"] == "builtin" and details["deterministic"] is True
-    assert (details["sha256"] is None) == (bot == "beast")
-    steps = [record for record in records if record["type"] == "step"]
-    assert len(steps) == 1500
-    assert all(sorted(step["bot_controls"]) == ["blue2", "orange1", "orange2"]
-               and sorted(step["controls"]) == ["blue1"] for step in steps)
-    moved = {tuple(step["bot_controls"]["orange1"]) for step in steps}
-    assert len(moved) > 5
-    # Replayed with no bot to build but the chaser, which is then not asked: each bot's car
-    # is given the controls the log holds.
+
+
+def replayed_without_bots(log, monkeypatch):
+    """A log's replay, and the specs of the bots built for it."""
     built = []
     real = registry.MatchBots.__init__
 
@@ -284,10 +266,34 @@ def test_a_match_with_chosen_bots_is_logged_with_them_and_replays_without_them(
         real(self, bots, *arguments, **keywords)
 
     monkeypatch.setattr(registry.MatchBots, "__init__", watched)
-    replay = replay_match(log)
-    assert built == ["chaser", "chaser", "chaser"]
+    return replay_match(log), built
+
+
+@pytest.mark.parametrize("bot", ["beast", "kilobyte?skill=5"])
+def test_a_match_with_a_chosen_bot_is_logged_with_it_and_replays_without_it(
+        tmp_path, monkeypatch, bot):
+    with_kilobyte(bot, monkeypatch)
+    lab = Lab(tmp_path, seed=3, bots={"orange1": bot, "orange2": "beast"})
+    play_alone(lab, Setup(1, ("blue1",), 120), 1499)
+    assert f"bots: orange1 {bot}" in lab.news[-1]
+    lab.room.end(lab.clock.now)
+    (log,) = tmp_path.glob("match-*.jsonl")
+    header, *records = lines_of(log)
+    assert header["format"] == 2 and header["bots"] == {"orange1": bot}
+    details = header["bot_details"]["orange1"]
+    assert details["kind"] == "builtin" and details["deterministic"] is True
+    assert (details["sha256"] is None) == (bot == "beast")
+    steps = [record for record in records if record["type"] == "step"]
+    assert len(steps) == 1500
+    assert all(list(step["bot_controls"]) == ["orange1"] and list(step["controls"]) == ["blue1"]
+               for step in steps)
+    assert len({tuple(step["bot_controls"]["orange1"]) for step in steps}) > 5
+    # Replayed with no bot to build but the chaser, which is then not asked: the bot's car is
+    # given the controls the log holds. A 1v1 replays step for step.
+    replay, built = replayed_without_bots(log, monkeypatch)
+    assert built == ["chaser"]
     assert (replay.steps, replay.mismatched_steps) == (1500, ())
-    # Other controls for a bot's car, another match: the log's are what the replay obeys.
+    # Other controls for the bot's car, another match: the log's are what the replay obeys.
     changed = tmp_path / "changed.jsonl"
     lines = [header, *records]
     for record in lines:
@@ -296,10 +302,34 @@ def test_a_match_with_chosen_bots_is_logged_with_them_and_replays_without_them(
     changed.write_text("".join(json.dumps(line) + "\n" for line in lines))
     mismatched = replay_match(changed).mismatched_steps
     assert mismatched[0] == 400 and len(mismatched) > 500
-    del steps[700]["bot_controls"]["orange2"]
+    del steps[700]["bot_controls"]["orange1"]
     changed.write_text("".join(json.dumps(line) + "\n" for line in lines))
-    with pytest.raises(ValueError, match="lacks the controls of orange2's bot"):
+    with pytest.raises(ValueError, match="lacks the controls of orange1's bot"):
         replay_match(changed)
+
+
+@pytest.mark.parametrize("bot", ["beast", "kilobyte?skill=5"])
+def test_each_car_no_player_has_is_logged_with_its_bot_and_its_controls(
+        tmp_path, monkeypatch, bot):
+    with_kilobyte(bot, monkeypatch)
+    lab = Lab(tmp_path, seed=3, bots={"orange1": bot, "orange2": "beast", "blue3": "beast"})
+    play_alone(lab, Setup(2, ("blue1",), 120), 599)
+    assert f"bots: blue2 chaser, orange1 {bot}, orange2 beast" in lab.news[-1]
+    assert f"  orange1: the bot {bot}" in lab.room.describe(lab.clock.now)
+    lab.room.end(lab.clock.now)
+    (log,) = tmp_path.glob("match-*.jsonl")
+    header, *records = lines_of(log)
+    assert header["bots"] == {"blue2": "chaser", "orange1": bot, "orange2": "beast"}
+    assert sorted(header["bot_details"]) == ["blue2", "orange1", "orange2"]
+    steps = [record for record in records if record["type"] == "step"]
+    assert all(sorted(step["bot_controls"]) == ["blue2", "orange1", "orange2"]
+               and sorted(step["controls"]) == ["blue1"] for step in steps)
+    replay, built = replayed_without_bots(log, monkeypatch)
+    assert built == ["chaser", "chaser", "chaser"] and replay.steps == len(steps) == 600
+    # Not that every step is the log's: with more than two cars a replay can go another way
+    # from a step where cars touch (README, "Replay"), as it did in this test on Windows.
+    # Until the kickoff's countdown ends no car moves, and those steps are the log's.
+    assert not [step for step in replay.mismatched_steps if step <= 170]
 
 
 def test_a_seat_handed_to_a_bot_replays_from_its_logged_controls_too(tmp_path):

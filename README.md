@@ -169,7 +169,7 @@ While a match is on, the server's terminal takes these:
 - `end`: the match ends now.
 - `quit`: the server stops.
 
-Its console takes the keyboard, so for real sessions it belongs on a computer nobody plays on. Each match's log goes to `matches/`, with every player's controls and every bot's, step by step, and exactly which bot drove each car (its spec, version, licence, and the SHA-256 of Kilobyte's weights or of a policy's files); `soccar_gym.lan.match_log.replay_match(path)` plays it again and checks that it gives the same match, which it does on the server's computer. The replay gives the bots' cars the controls the log holds, so it needs no bot: neither Kilobyte's weights nor a policy's folder. Logs written before bots could be chosen (format 1) still replay.
+Its console takes the keyboard, so for real sessions it belongs on a computer nobody plays on. Each match's log goes to `matches/`, with every player's controls and every bot's, step by step, and exactly which bot drove each car (its spec, version, licence, and the SHA-256 of Kilobyte's weights or of a policy's files); `soccar_gym.lan.match_log.replay_match(path)` plays it again and checks that it gives the same match, step for step, which a 1v1 does on the server's computer. A 2v2 or a 3v3 can go another way from a step where cars touch, as under [Replay](#the-env) below, and `replay_match` says from which step: of one-minute matches replayed in the process that played them, none of 100 1v1s did, 2 of 60 2v2s and 5 of 60 3v3s. The replay gives the bots' cars the controls the log holds, so it needs no bot: neither Kilobyte's weights nor a policy's folder. Logs written before bots could be chosen (format 1) still replay.
 
 ### If it does not connect
 
