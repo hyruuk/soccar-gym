@@ -1,6 +1,10 @@
 """``soccar-server``: a match server for players on a local network.
 
-    soccar-server [--port 47800] [--log-dir matches] [--seed N]
+    soccar-server [--port 47800] [--log-dir matches] [--seed N] [--bot CAR=BOT ...]
+
+``--bot orange1=kilobyte?skill=7`` names the bot of a car for the matches in which no client
+drives it, once for each car; the chaser drives the others. A server plays the bots that run
+inside the match: ``chaser``, ``beast``, ``kilobyte?skill=N``, ``policy:<folder>``.
 
 It answers queries on the discovery port, takes clients' joins over TCP and their controls over
 UDP, plays its room's match (:mod:`.room`) in real time at 60 steps a second, sends every client
@@ -31,7 +35,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -42,7 +46,7 @@ from ..simulation import load_homemade_arena
 from .protocol import (DEFAULT_PORT, DISCOVERY_PORT, TICKS_PER_STEP, ControlsMessage,
                        JoinRequest, MessageReader, ProtocolError, Refusal, encode_message,
                        is_find_query)
-from .room import Room
+from .room import Room, room_bots
 
 #: A step's length: the server plays this often.
 STEP_SECONDS = TICKS_PER_STEP / TICKS_PER_SECOND
@@ -72,13 +76,18 @@ class MatchServer:
     :param discovery_port: where it answers clients' queries; None answers none.
     :param report: where its news goes.
     :param clock: its clock.
+    :param bots: the bot of a car, by the car's name, where no client drives it
+        (:func:`~soccar_gym.lan.room.room_bots`).
     :raises OSError: a port is taken; on the discovery port, by another server on this computer.
+    :raises ValueError: ``bots`` names a car no match has, or a bot the server does not play.
     """
 
     def __init__(self, port: int = DEFAULT_PORT, log_folder: Path = Path("matches"),
                  seed: int | None = None, discovery_port: int | None = DISCOVERY_PORT,
                  report: Callable[[str], None] = print,
-                 clock: Callable[[], float] = time.perf_counter) -> None:
+                 clock: Callable[[], float] = time.perf_counter,
+                 bots: Mapping[str, str] | None = None) -> None:
+        bots = room_bots(bots or {})                    # Before any port is taken.
         self._report = report
         self._clock = clock
         collision_meshes = load_homemade_arena()
@@ -94,7 +103,7 @@ class MatchServer:
             self.discovery_port = self._discovery.getsockname()[1]
         self.host = socket.gethostname()
         self.room = Room(importlib.metadata.version("soccar-gym"), collision_meshes,
-                         self.host, self.port, log_folder, seed, report, clock)
+                         self.host, self.port, log_folder, seed, report, clock, bots)
         self._connections: list[_Connection] = []
         self._commands: queue.Queue[str] = queue.Queue()
         #: False once the quit command came.
@@ -332,6 +341,13 @@ def _read_commands(server: MatchServer) -> None:
         server.submit(line)
 
 
+def _bot(text: str) -> tuple[str, str]:
+    car, equals, bot = text.partition("=")
+    if not equals or not car or not bot:
+        raise argparse.ArgumentTypeError(f"{text!r}: a car and its bot, such as orange1=beast")
+    return car, bot
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Host matches for players on this network.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT,
@@ -341,11 +357,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--seed", type=int,
                         help="the first match's seed, the next ones counting up from it; "
                              "without it, each match's is drawn at random")
+    parser.add_argument("--bot", action="append", default=[], type=_bot, metavar="CAR=BOT",
+                        help="the bot of a car where no client drives it, such as "
+                             "orange1=beast or orange1=kilobyte?skill=7 (its weights: "
+                             "soccar-bots fetch kilobyte); once for each car. The chaser "
+                             "drives the others")
     args = parser.parse_args(argv)
     if args.seed is not None and not 0 <= args.seed < 2 ** 32:
         parser.error("--seed: a whole number from 0 to 2**32 - 1")
     try:
-        server = MatchServer(args.port, args.log_dir, args.seed, report=_print_news)
+        server = MatchServer(args.port, args.log_dir, args.seed, report=_print_news,
+                             bots=dict(args.bot))
+    except ValueError as error:
+        parser.exit(2, f"soccar-server: {error}\n")
     except OSError as error:
         parser.exit(1, f"soccar-server: {error}. Another server may be running on this "
                        f"computer already.\n")

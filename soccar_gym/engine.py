@@ -166,6 +166,16 @@ class SoccarArena:
         return self._ball_predictor.get_ball_prediction(self._arena.ball.get_state(), 0,
                                                         count, ticks_apart)
 
+    def warm_ball_prediction(self) -> None:
+        """Pay now what the first :meth:`predict_ball` of a moving ball costs: RocketSim's
+        predictor takes 0.2 s to make and 0.5 s more the first time its ball meets the
+        arena. A match played at its own speed would stop for that long in its first
+        kickoff."""
+        self.predict_ball(1, 1)
+        thrown = RocketSim.BallState(pos=RocketSim.Vec(0, 0, 500),
+                                     vel=RocketSim.Vec(1500, 2000, 600))
+        self._ball_predictor.get_ball_prediction(thrown, 0, 240, 2)
+
     def pad_spots(self) -> tuple[tuple[tuple[float, float, float], bool], ...]:
         """Each boost pad's position (uu) and whether it is big, in RocketSim's order."""
         return tuple((pad.get_pos().as_tuple(), pad.is_big) for pad in self._pads)

@@ -6,8 +6,9 @@ import pygame
 import pytest
 
 from soccar_gym.controls import BUTTON_COUNT, AnalogInput, Button, InputMode
-from soccar_gym.play import (PlayStats, _window_size, apply_flags, caption, lan_arguments,
-                                main, pad_inputs, parser, pressed_buttons, stats_image)
+from soccar_gym.play import (HostedServer, PlayStats, _window_size, apply_flags, caption,
+                                lan_arguments, main, pad_inputs, parser, pressed_buttons,
+                                stats_image)
 from soccar_gym.settings import Bindings, PlaySettings
 
 NO_MOUSE = (False, False, False)
@@ -191,6 +192,31 @@ def test_a_bot_is_named_for_a_car_once_for_each_car():
             flags("--bot", wrong)
     with pytest.raises(SystemExit):
         main(["--join", "127.0.0.1:1", "--bot", "orange1=beast"])
+
+
+def test_a_server_the_window_starts_is_given_its_bots_and_says_which_it_refuses(
+        tmp_path, monkeypatch):
+    # A bot the server does not play stops it before it takes a port: the window says why.
+    with pytest.raises(ConnectionError, match="the server did not start: soccar-server: "
+                                              "bots: orange1's bot 'nobody' is not one of"):
+        HostedServer(1, tmp_path, {"orange1": "nobody"})
+    started = []
+
+    class Started:
+        stdout = iter(["commands: status\n"])
+        stdin = None
+
+        def __init__(self, command, **keywords):
+            started.append(command)
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr("soccar_gym.play.subprocess.Popen", Started)
+    HostedServer(47999, tmp_path, {"orange1": "beast", "blue2": "kilobyte?skill=7"})
+    assert started[0][1:] == ["-m", "soccar_gym.lan.server", "--port", "47999", "--log-dir",
+                              str(tmp_path), "--bot", "orange1=beast", "--bot",
+                              "blue2=kilobyte?skill=7"]
 
 
 def test_a_window_size_alone_means_a_window():

@@ -14,7 +14,8 @@ from soccar_gym.lan.connection import (JoinRefused, MatchConnection, find_server
                                           server_address)
 from soccar_gym.lan.protocol import (DEFAULT_PORT, ControlsEntry, JoinRequest,
                                         MessageReader, RoomStatus, Setup, encode_message)
-from soccar_gym.lan.server import MatchServer
+from soccar_gym.lan.match_log import replay_match
+from soccar_gym.lan.server import MatchServer, main
 from soccar_gym.match import Car, Team
 from soccar_gym.simulation import load_homemade_arena
 
@@ -33,16 +34,16 @@ def server(tmp_path):
     thread.join(timeout=5)
 
 
-def _request(seat, version=None):
+def _request(seat, version=None, setup=SETUP):
     return JoinRequest(version or importlib.metadata.version("soccar-gym"),
-                       load_homemade_arena(), SETUP, seat, f"test-{seat}")
+                       load_homemade_arena(), setup, seat, f"test-{seat}")
 
 
 class Player:
     """A headless client: it sends its controls every step and keeps the frames that come."""
 
-    def __init__(self, port, seat):
-        self.connection = MatchConnection("127.0.0.1", port, _request(seat))
+    def __init__(self, port, seat, setup=SETUP):
+        self.connection = MatchConnection("127.0.0.1", port, _request(seat, setup=setup))
         self.sequence, self.shown, self.frames = 0, 0, []
 
     def step(self):
@@ -91,6 +92,40 @@ def test_two_clients_play_one_match_and_one_gone_pauses_it(server, tmp_path):
     _play_until([blue], lambda: blue.frames[-1].status is RoomStatus.STOPPED)
     (log,) = tmp_path.glob("match-*.jsonl")
     assert json.loads(log.read_text().splitlines()[-1])["how"] == "ended by the experimenter"
+
+
+def test_a_server_plays_the_bots_it_was_started_with_and_refuses_those_it_cannot(
+        tmp_path, capsys):
+    server = MatchServer(port=0, log_folder=tmp_path, seed=5, discovery_port=0,
+                         report=lambda text: None, bots={"orange1": "beast"})
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        blue = Player(server.port, "blue1", Setup(1, ("blue1",), 20))
+        blue.step()
+        blue.connection.ready()
+        _play_until([blue], lambda: blue.frames
+                    and blue.frames[-1].status is RoomStatus.PLAYING)
+        _play_until([blue], lambda: len(blue.frames) > 60)
+        server.submit("end")
+        _play_until([blue], lambda: blue.frames[-1].status is RoomStatus.STOPPED)
+    finally:
+        server.submit("quit")
+        thread.join(timeout=5)
+    (log,) = tmp_path.glob("match-*.jsonl")
+    header = json.loads(log.read_text().splitlines()[0])
+    assert header["format"] == 2 and header["bots"] == {"orange1": "beast"}
+    replay = replay_match(log)
+    assert replay.steps > 30 and replay.mismatched_steps == ()
+    # A bot the server does not play stops it before it takes a port.
+    for flag, message in (("orange4=beast", "'orange4' is no car of a match"),
+                          ("orange1=nobody", "orange1's bot 'nobody' is not one of")):
+        with pytest.raises(SystemExit) as stopped:
+            main(["--port", "0", "--log-dir", str(tmp_path), "--bot", flag])
+        assert stopped.value.code == 2 and message in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["--bot", "orange1"])
+    assert "a car and its bot, such as orange1=beast" in capsys.readouterr().err
 
 
 def test_a_refused_join_says_why(server):

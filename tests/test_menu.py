@@ -213,6 +213,39 @@ def test_hosting_takes_the_players_and_the_hosts_car(saved):
     menu.command(Command.RIGHT)
     assert choose(menu, "Start hosting") == Request("host", 1, 300.0,
                                                     seats=("blue1", "orange1"), seat="orange1")
+    assert not [row.label for row in menu.view().rows if row.label.endswith(" bot")]
+
+
+def test_hosting_offers_a_bot_for_each_car_no_player_has_among_those_a_server_plays(saved):
+    kept = {"blue2": "rlbot:rlgym/nexto", "orange2": "beast"}
+    menu = make_menu(saved, PlaySettings(team_size=2, bots=kept))
+    choose(menu, "Host a LAN match")
+    labels = [row.label for row in menu.view().rows]
+    assert labels == ["Team size", "Match length", "Players", "Your car", "orange2 bot",
+                      "blue2 bot", "Start hosting", "Back"]
+    # A hosted bot kept for a car gives way to the default here, and stays kept.
+    assert (value(menu, "orange2 bot"), value(menu, "blue2 bot")) == ("beast", "chaser")
+    assert choose(menu, "Start hosting") == Request(
+        "host", 2, 300.0, seats=("blue1", "orange1"), seat="blue1",
+        bots=(("orange2", "beast"), ("blue2", "chaser")))
+    assert saved == []
+    offered = []
+    for _ in range(3):
+        adjust(menu, "blue2 bot", Command.RIGHT)
+        offered.append(value(menu, "blue2 bot"))
+    assert offered == ["beast", "chaser", "beast"]        # None of RLBot's programs.
+    assert saved[-1].bots == {"blue2": "beast", "orange2": "beast"}
+    adjust(menu, "Players", Command.LEFT)                 # One player: orange1 is a bot's too.
+    assert [row.label for row in menu.view().rows if row.label.endswith(" bot")] == [
+        "orange1 bot", "orange2 bot", "blue2 bot"]
+    assert choose(menu, "Start hosting") == Request(
+        "host", 2, 300.0, seats=("blue1",), seat="blue1",
+        bots=(("orange1", "chaser"), ("orange2", "beast"), ("blue2", "beast")))
+    for _ in range(3):
+        adjust(menu, "Players", Command.RIGHT)            # Four players: no bot.
+    assert value(menu, "Players").startswith("4:")
+    assert choose(menu, "Start hosting") == Request(
+        "host", 2, 300.0, seats=("blue1", "orange1", "blue2", "orange2"), seat="blue1")
 
 
 def test_joining_a_room_offers_its_free_seats():

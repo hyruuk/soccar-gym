@@ -393,17 +393,21 @@ class HostedServer:
 
     :param port: its port.
     :param log_folder: where its match logs go.
+    :param bots: the bot of each car no player has, by the car's name.
     :raises ConnectionError: it did not start, with why.
     """
 
-    def __init__(self, port: int = DEFAULT_PORT, log_folder: Path = Path("matches")) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, log_folder: Path = Path("matches"),
+                 bots: Mapping[str, str] | None = None) -> None:
         self.port = port
         self.addresses: list[str] = []
         self._lines: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
         self._ready = threading.Event()
         self._process = subprocess.Popen(
             [sys.executable, "-m", "soccar_gym.lan.server", "--port", str(port),
-             "--log-dir", str(log_folder)],
+             "--log-dir", str(log_folder),
+             *(argument for car, bot in (bots or {}).items()
+               for argument in ("--bot", f"{car}={bot}"))],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             bufsize=1, env={**os.environ, "PYTHONUNBUFFERED": "1"})
         threading.Thread(target=self._read, daemon=True, name="soccar-gym-host").start()
@@ -605,7 +609,9 @@ class PlayWindow:
             for seat in bot_seats(request.team_size):
                 bots.setdefault(seat, default)
         elif request.kind == "host":
-            self._host = HostedServer()
+            # The bots are the server's: the match here is drawn from what it sends.
+            self._host = HostedServer(bots=bots)
+            bots = {}
             lan = {"server": f"127.0.0.1:{self._host.port}", "seats": list(request.seats),
                    "seat": request.seat}
         elif request.kind == "join":

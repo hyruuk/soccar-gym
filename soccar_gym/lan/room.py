@@ -33,14 +33,15 @@ from pathlib import Path
 
 import numpy as np
 
+from ..bots.registry import BotDescription, resolve
 from ..controls import NO_CONTROLS, Controls
-from ..match import TICKS_PER_SECOND, Car, Phase
+from ..match import TICKS_PER_SECOND, Car, Phase, match_cars
 from ..simulation import MatchSimulation
 from ..snapshot import Snapshot
 from .match_log import MatchLog, controls_record, score_record, snapshot_digest
-from .protocol import (PROTOCOL_VERSION, TICKS_PER_STEP, Announcement, ControlsEntry,
-                       ControlsMessage, JoinRequest, ProtocolError, Refusal, RoomStatus,
-                       ServerFrame, Setup, Welcome)
+from .protocol import (PROTOCOL_VERSION, TEAM_SIZES, TICKS_PER_STEP, Announcement,
+                       ControlsEntry, ControlsMessage, JoinRequest, ProtocolError, Refusal,
+                       RoomStatus, ServerFrame, Setup, Welcome)
 
 #: A seat's client unheard this long while a match runs is gone, and the match pauses.
 SILENCE_SECONDS = 2.0
@@ -167,12 +168,18 @@ class Room:
     :param seed: the first match's seed, the next ones counting up from it; None draws each one.
     :param report: where the room's news goes.
     :param clock: the server's clock, for the logs' flushes.
+    :param bots: the bot of a car, by the car's name, for the matches in which no client
+        drives it: a bot that runs inside the match (:func:`room_bots`). The chaser drives
+        the others, and a seat handed to a bot during a match.
+    :raises ValueError: ``bots`` names a car no match has, or a bot the server does not play.
     """
 
     def __init__(self, soccar_gym_version: str, collision_meshes: Mapping[str, str],
                  server_host: str, udp_port: int, log_folder: Path,
                  seed: int | None, report: Callable[[str], None],
-                 clock: Callable[[], float]) -> None:
+                 clock: Callable[[], float],
+                 bots: Mapping[str, str | BotDescription] | None = None) -> None:
+        self.bots = room_bots(bots or {})
         self._version = soccar_gym_version
         self._collision_meshes = dict(collision_meshes)
         self._server_host = server_host
@@ -397,6 +404,9 @@ class Room:
             return ["room empty: the first client to join sets the match"]
         lines = [f"room {self.status.value}: {_describe(self.setup)}"
                  + (f"; match {self.match_id:08x}, seed {self.seed}" if self.match_id else "")]
+        for car in self.setup.cars:
+            if car not in self.seats:
+                lines.append(f"  {car.name}: the bot {self._simulation.bots[car]}")
         for seat in self.seats.values():
             if seat.is_bot:
                 state = "a bot drives it"
@@ -430,9 +440,14 @@ class Room:
         """A new match's arena, set for its kickoff, while its clients get ready."""
         self.seed = (secrets.randbits(32) if self._first_seed is None
                      else (self._first_seed + self.matches_started) % 2 ** 32)
-        self._simulation = MatchSimulation(self.setup.team_size, self.setup.match_ticks,
-                                           TICKS_PER_STEP, self.setup.seat_cars,
-                                           np.random.default_rng(self.seed))
+        self._simulation = MatchSimulation(
+            self.setup.team_size, self.setup.match_ticks, TICKS_PER_STEP, self.setup.seat_cars,
+            np.random.default_rng(self.seed),
+            bots={car: self.bots[car.name] for car in self.setup.cars
+                  if car not in self.setup.seat_cars and car.name in self.bots})
+        if "beast" in self._simulation.bots.values():
+            # In the lobby, not in the first kickoff, where every player would wait for it.
+            self._simulation.warm_up()
         self._set_snapshot(self._simulation.snapshot())
         self.status, self.match_id = RoomStatus.LOBBY, 0
         for seat in self.seats.values():
@@ -444,13 +459,16 @@ class Room:
         self.match_id = secrets.randbits(32) or 1
         self._log = MatchLog(self._log_folder, self.match_id, self.setup, self.seed,
                              {seat.car.name: seat.host for seat in self.seats.values()},
-                             self._collision_meshes, self._clock)
+                             self._collision_meshes, self._clock,
+                             self._simulation.bot_descriptions)
         for seat in self.seats.values():
             seat.queue.clear()
             seat.heard_at, seat.is_silent = now, False
         self.status = RoomStatus.PLAYING
+        bots = ", ".join(f"{car.name} {spec}" for car, spec in self._simulation.bots.items())
         self._report(f"match {self.match_id:08x} begins: {_describe(self.setup)}, seed "
-                     f"{self.seed}; its log: {self._log.path}")
+                     f"{self.seed}" + (f", bots: {bots}" if bots else "")
+                     + f"; its log: {self._log.path}")
 
     def _play(self, now: float) -> None:
         controls, sequences, held, lost, dropped = {}, {}, [], {}, {}
@@ -475,6 +493,8 @@ class Room:
             "controls": {car.name: controls_record(value) for car, value in controls.items()},
             "sequences": sequences, "held": held, "lost": lost, "dropped": dropped,
             "bots": [car.name for car, seat in self.seats.items() if seat.is_bot],
+            "bot_controls": {car.name: controls_record(self._simulation.returned_controls[car])
+                             for car in self._simulation.cars if car not in controls},
             "input_delays": {car.name: seat.input_delay for car, seat in self.seats.items()
                              if seat.input_delay is not None},
             "digest": snapshot_digest(self._snapshot)})
@@ -538,6 +558,35 @@ class Room:
 
     def _set_snapshot(self, snapshot: Snapshot) -> None:
         self._snapshot, self._snapshot_bytes = snapshot, snapshot.pack()
+
+
+def room_bots(bots: Mapping[str, str | BotDescription]) -> dict[str, BotDescription]:
+    """The bots a server was given, each resolved on this computer.
+
+    A server plays the bots that run inside the match: ``chaser``, ``beast``,
+    ``kilobyte?skill=N`` and ``policy:<folder>``. The program of a hosted bot (``rlbot:``,
+    ``file:``) would have to be started and waited for while the players wait, and can
+    answer late; no server plays one.
+
+    :raises ValueError: a name is no car of any match, or a spec names no bot this computer
+        has, or a hosted one.
+    """
+    names = [car.name for car in match_cars(max(TEAM_SIZES))]
+    resolved = {}
+    for name, spec in bots.items():
+        if name not in names:
+            raise ValueError(f"bots: {name!r} is no car of a match, which are {names}")
+        try:
+            bot = resolve(spec)
+        except ValueError as error:
+            raise ValueError(f"bots: {name}'s {error}") from error
+        if bot.hosted is not None:
+            raise ValueError(
+                f"bots: {name}'s bot {bot.spec!r} is a program that runs beside the match, "
+                f"and a server plays the bots that run inside it: chaser, beast, "
+                f"kilobyte?skill=N, policy:<folder>")
+        resolved[name] = bot
+    return resolved
 
 
 def _describe(setup: Setup) -> str:

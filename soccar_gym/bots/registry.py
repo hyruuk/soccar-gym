@@ -80,6 +80,12 @@ class BotDescription:
     options: Mapping[str, str] = field(default_factory=dict)
     hosted: HostedBot | None = None
 
+    def record(self) -> dict:
+        """What it is, as a match's provenance and a server's log write it."""
+        return {"kind": self.kind, "id": self.id, "version": self.version,
+                "sha256": self.sha256, "licence": self.licence,
+                "deterministic": self.deterministic, "options": dict(self.options)}
+
 
 def resolve(spec: str | BotDescription) -> BotDescription:
     """The bot that ``spec`` names on this computer.

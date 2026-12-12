@@ -87,8 +87,8 @@ class Request:
     :ivar server: the server to join, ``HOST:PORT``.
     :ivar seats: the seats players drive, for a LAN match.
     :ivar seat: the player's own seat, for a LAN match.
-    :ivar bots: for a match on this computer, the bot of each car that the chaser does not
-        drive: the car's name and the bot's spec.
+    :ivar bots: for a match on this computer or one it hosts, the bot of each car a bot
+        drives: the car's name and the bot's spec.
     :ivar scenario: for ``scenarios``, the pack to play: its name, or its file.
     :ivar program: what of the pack to play, and what follows each attempt.
     :ivar resume: whether to go on with the pack's run that was left unfinished, if any.
@@ -493,12 +493,25 @@ def _kilobyte_skill(spec: str) -> int:
     return int(skill) if skill.isdecimal() and lowest <= int(skill) <= highest else highest
 
 
+def _is_hosted(spec: str) -> bool:
+    """Whether ``spec`` names a bot whose program runs beside the match."""
+    return spec.partition(":")[0] in ("rlbot", "file")
+
+
+def _seat_bot(menu: Menu, seat: str, default: str, in_match: bool = False) -> str:
+    """The bot of ``seat``: the one the settings keep for it, or ``default``. Where only a
+    bot that runs inside the match will do (``in_match``), a hosted one the settings keep
+    gives way to ``default``, and stays in the settings."""
+    spec = menu.settings.bots.get(seat, default)
+    return default if in_match and _is_hosted(spec) else spec
+
+
 def _bot_rows(menu: Menu, seat: str, choices: Sequence[tuple[str, str]],
-              default: str) -> list[Row]:
+              default: str, in_match: bool = False) -> list[Row]:
     """The rows that choose ``seat``'s bot: the bot, and Kilobyte's skill when it is the bot.
     A seat whose bot is ``default``, the bot of a seat without a choice, is not kept in the
     settings."""
-    spec = menu.settings.bots.get(seat, default)
+    spec = _seat_bot(menu, seat, default, in_match)
     bot = spec.partition("?")[0]
     names = dict(choices)
     names.setdefault(bot, bot)                          # A bot the file names, as written.
@@ -709,15 +722,31 @@ class _SeatChoice:
 
 def host_screen(menu: Menu) -> Screen:
     choice = _SeatChoice()
+    # The server plays the bots that run inside the match, not the hosted ones.
+    choices = [(spec, name) for spec, name in bot_choices()[0] if not _is_hosted(spec)]
+    default = default_spec()
+
+    def bot_cars() -> list[str]:
+        """The cars no player has, in the order of the screen that plays against bots."""
+        taken = choice.seats(menu)
+        return [seat for seat in bot_seats(menu.settings.team_size) if seat not in taken]
 
     def start() -> Request:
         return Request("host", menu.settings.team_size, menu.settings.seconds,
-                       seats=choice.seats(menu), seat=choice.seat)
+                       seats=choice.seats(menu), seat=choice.seat,
+                       bots=tuple((seat, _seat_bot(menu, seat, default, True))
+                                  for seat in bot_cars()))
 
-    return Screen("HOST A LAN MATCH", lambda: [
-        *_match_rows(menu), *choice.rows(menu), Row("Start hosting", accept=start),
-        Row("Back", accept=menu.pop)],
-        subtitle=lambda: "This computer runs the server; bots drive the seats no player has")
+    def rows() -> list[Row]:
+        seats = choice.rows(menu)                       # First: it settles who plays.
+        return [*_match_rows(menu), *seats,
+                *(row for seat in bot_cars()
+                  for row in _bot_rows(menu, seat, choices, default, True)),
+                Row("Start hosting", accept=start), Row("Back", accept=menu.pop)]
+
+    return Screen("HOST A LAN MATCH", rows,
+                  subtitle=lambda: "This computer runs the server; bots drive the seats no "
+                                   "player has")
 
 
 def join_screen(menu: Menu) -> Screen:

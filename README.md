@@ -96,7 +96,7 @@ Several people, each at their own computer, can play one match together: any of 
 
 ### From the menu
 
-1. On the computer that hosts, let the game through its firewall, if it has one (step 1 below), and choose **Host a LAN match**: the team size, the length, how many people play (bots take the other seats) and your car, then **Start hosting**. The window starts the match server and joins it; the bottom of the screen says the address others join at.
+1. On the computer that hosts, let the game through its firewall, if it has one (step 1 below), and choose **Host a LAN match**: the team size, the length, how many people play, your car, and the bot of each car nobody has, then **Start hosting**. The window starts the match server and joins it; the bottom of the screen says the address others join at.
 2. On each other computer, choose **Join a LAN match**: the servers on the network are listed, with their free seats. Choose one, then your car. If the network keeps the server from being listed, **Enter an address** takes the one the host's screen shows.
 
 The match starts once every player is in. The host's menu (Esc) can also resume a match paused because a player dropped out, once they are back, or end it for everyone. Leaving the match, or quitting, stops the server.
@@ -147,6 +147,18 @@ uvx --from https://github.com/hyruuk/soccar-gym/archive/main.zip soccar-play --j
 
 The others join that match with `--join HOST_ADDRESS:47800` alone, taking the first free seat, or the one `--seat` names. Without an address, `--join` looks for the server on the network by itself, where the network lets it. Each player sees a waiting screen until everyone is in.
 
+### Bots in a LAN match
+
+The chaser drives the cars nobody has, unless the server is told otherwise, once for each car:
+
+```bash
+soccar-server --bot orange1=kilobyte?skill=7 --bot orange2=beast
+```
+
+A bot named for a car that a player takes, or that the match does not have, waits for a match where it is free. From the menu, **Host a LAN match** has a row for each car no player has, as **Play against bots** does, with the same default (Kilobyte at skill 7 where its weights are), and starts the server with them.
+
+A server plays the bots that run inside the match: `chaser`, `beast`, `kilobyte?skill=N` and `policy:<folder>` (below). It does not host the programs of RLBot's pack: one would have to be started while the players wait, and could answer late. In a LAN match every car keeps its default body, Kilobyte's too, where a match on one computer gives it the Octane it was trained in. In a 3v3 with five bots, a server's step of 16.7 ms took at most 6 ms with five Kilobytes, and 15 ms in one step of a hundred with five Beasts (17 ms at most): one or two Beasts are no load, five are the limit.
+
 ### The server's commands
 
 While a match is on, the server's terminal takes these:
@@ -157,7 +169,7 @@ While a match is on, the server's terminal takes these:
 - `end`: the match ends now.
 - `quit`: the server stops.
 
-Its console takes the keyboard, so for real sessions it belongs on a computer nobody plays on. Each match's log goes to `matches/`, with every player's controls, step by step; `soccar_gym.lan.match_log.replay_match(path)` plays it again and checks that it gives the same match, which it does on the server's computer.
+Its console takes the keyboard, so for real sessions it belongs on a computer nobody plays on. Each match's log goes to `matches/`, with every player's controls and every bot's, step by step, and exactly which bot drove each car (its spec, version, licence, and the SHA-256 of Kilobyte's weights or of a policy's files); `soccar_gym.lan.match_log.replay_match(path)` plays it again and checks that it gives the same match, which it does on the server's computer. The replay gives the bots' cars the controls the log holds, so it needs no bot: neither Kilobyte's weights nor a policy's folder. Logs written before bots could be chosen (format 1) still replay.
 
 ### If it does not connect
 

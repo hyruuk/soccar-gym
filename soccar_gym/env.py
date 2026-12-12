@@ -225,7 +225,7 @@ class SoccarEnv(gymnasium.Env):
         is started at each ``reset()`` and stopped at the next one and at ``close()``.
         ``"policy:<folder>"`` is a policy trained with RLGym
         (:mod:`soccar_gym.bots.policies.rlgym_policy`). The agent's car has none. In a LAN
-        match the chaser drives every bot's car.
+        match the bots are the server's (``soccar-server --bot``), and a client names none.
     :param bot_wait_seconds: how long a step waits for hosted bots' answers. None, the
         default, waits for every answer, which is for matches stepped as fast as they go. A
         match stepped at its own speed, for a person, gives a part of a step's time, such as
@@ -297,7 +297,8 @@ class SoccarEnv(gymnasium.Env):
             raise ValueError("car_bodies: a LAN match plays with the default bodies")
         self._bots = _bots(bots, team_size)
         if setup is not None and bots:
-            raise ValueError("bots: in a LAN match the chaser drives every bot's car")
+            raise ValueError("bots: in a LAN match the bots are the server's "
+                             "(soccar-server --bot CAR=BOT), and a client names none")
         self._chosen_bots = {car: bot for car, bot in self._bots.items()
                              if car.name in (bots or {})}
         self._scenario_bots: dict[str, dict[Car, BotDescription]] = {}
@@ -648,10 +649,7 @@ class SoccarEnv(gymnasium.Env):
             "team_size": self._team_size,
             "car_bodies": {car.name: body.value for car, body in self._car_bodies.items()},
             "bots": {car.name: bot.spec for car, bot in self._bots.items()},
-            "bot_details": {car.name: {
-                "kind": bot.kind, "id": bot.id, "version": bot.version, "sha256": bot.sha256,
-                "licence": bot.licence, "deterministic": bot.deterministic,
-                "options": dict(bot.options)} for car, bot in self._bots.items()},
+            "bot_details": {car.name: bot.record() for car, bot in self._bots.items()},
             "bot_wait_seconds": self._bot_wait_seconds,
             "on_bot_failure": self._on_bot_failure,
             "replay": ("seed and actions" if all(bot.deterministic for bot in every_bot)

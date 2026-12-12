@@ -155,6 +155,12 @@ class MatchSimulation:
         self.bots[car] = DEFAULT_BOT
         self._drivers[car] = make_driver(DEFAULT_BOT, car, self.cars)
 
+    def warm_up(self) -> None:
+        """Build ahead what the bots that read the ball's path ahead (Beast) would build in
+        their first step of play, which takes RocketSim 0.7 s: for a match played at its own
+        speed with others waiting on it, a server's."""
+        self._arena.warm_ball_prediction()
+
     def close(self) -> None:
         """End the match's hosted bots' programs. A match without any has nothing to close."""
         self._match_bots.close()
