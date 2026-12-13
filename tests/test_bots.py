@@ -198,16 +198,24 @@ def _replayed(records, steps, seed):
     return _played(simulation, steps)[0]
 
 
+def _first_difference(one, other):
+    """The first place where two lists of the same length differ, or None."""
+    return next((place for place, pair in enumerate(zip(one, other, strict=True))
+                 if pair[0] != pair[1]), None)
+
+
 def test_a_match_replays_from_the_controls_its_drivers_returned_without_its_bots(monkeypatch):
-    # Beast scores at steps 896 and 1847. The pause after its second goal ends within step
-    # 2027: the chaser's car obeys in that step's first tick, and its snapshot shows the
-    # second, where it obeys nothing.
+    # How the match goes is this computer's own: Beast's numbers round by the CPU's kernels,
+    # so who scores when is asked of the match that was played, not written here.
     steps, seed = 2400, 0
     simulation = _simulation({BLUE: "chaser", ORANGE: "beast"}, seed=seed)
     assert simulation.returned_controls == {BLUE: NO_CONTROLS, ORANGE: NO_CONTROLS}
     digests, returned, obeyed = _played(simulation, steps)
-    assert simulation.snapshot().match.score == {Team.BLUE: 0, Team.ORANGE: 2}
-    assert returned[BLUE][2026] != obeyed[BLUE][2026] == NO_CONTROLS
+    # A goal was scored, and through the pause and the countdown after it the chaser gave
+    # controls that its car did not obey.
+    assert sum(simulation.snapshot().match.score.values()) >= 1
+    ignored = _first_difference(returned[BLUE], obeyed[BLUE])
+    assert ignored is not None and obeyed[BLUE][ignored] == NO_CONTROLS
     make = simulation_module.make_driver
 
     def make_no_beast(name, car, cars):
@@ -217,9 +225,9 @@ def test_a_match_replays_from_the_controls_its_drivers_returned_without_its_bots
     monkeypatch.setattr(simulation_module, "make_driver", make_no_beast)
     assert _replayed(returned, steps, seed) == digests
     # The controls of the snapshots are what a car obeyed at a step's end, and the match is
-    # not theirs: from the kickoff after that pause, step 2207, it is another.
-    from_snapshots = _replayed(obeyed, steps, seed)
-    assert from_snapshots[:2206] == digests[:2206] and from_snapshots[2206] != digests[2206]
+    # not theirs: where it parts from them, it is after the first controls a car ignored.
+    parts = _first_difference(_replayed(obeyed, steps, seed), digests)
+    assert parts is None or parts > ignored
     # One car from its record, the other's bot playing again: the same match too.
     assert _replayed({ORANGE: returned[ORANGE]}, steps, seed) == digests
 
@@ -271,6 +279,22 @@ def test_each_bot_plays_the_match_it_played_when_its_digest_was_pinned(bot, dige
     # recorded controls, but it is another opponent: this says when that happens.
     simulation = _simulation({BLUE: "chaser", ORANGE: bot}, seed=0)
     assert _played(simulation, 1300)[0][-1] == digest
+
+
+@pytest.mark.skipif(not _numbers_are_the_pinned_ones(),
+                    reason="a match's numbers are pinned for Linux on an x86_64 CPU with "
+                           "AVX-512: numpy's kernels for another CPU round otherwise")
+def test_a_match_is_not_the_one_of_the_controls_its_snapshots_show():
+    # On the CPU the numbers are pinned for, Beast scores at steps 896 and 1847. The pause
+    # after its second goal ends within step 2027: the chaser's car obeys in that step's first
+    # tick, and its snapshot shows the second, where it obeys nothing. From the kickoff after
+    # that pause, step 2207, the match replayed from the snapshots' controls is another.
+    steps, seed = 2400, 0
+    simulation = _simulation({BLUE: "chaser", ORANGE: "beast"}, seed=seed)
+    digests, returned, obeyed = _played(simulation, steps)
+    assert simulation.snapshot().match.score == {Team.BLUE: 0, Team.ORANGE: 2}
+    assert returned[BLUE][2026] != obeyed[BLUE][2026] == NO_CONTROLS
+    assert _first_difference(_replayed(obeyed, steps, seed), digests) == 2206
 
 
 def test_the_env_names_its_bots_and_refuses_ones_it_does_not_have():

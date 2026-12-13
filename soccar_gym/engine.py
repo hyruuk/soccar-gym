@@ -8,9 +8,9 @@ the meshes are checked here, in full, before RocketSim ever sees them.
 
 from __future__ import annotations
 
+import functools
 import math
 import random
-import sys
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -40,13 +40,18 @@ _NEVER_SECONDS = 1e9
 #: and a tick depends on that order: a wheel that touches another car reads that car's
 #: velocity, changed or not yet by its own update, and a boost pad two cars reach in one tick
 #: goes to the later one. Two arenas given the same match part ways there unless their orders
-#: are the same, so every arena here is made with one order: the one a hash set has when no
-#: two cars share a bucket, which is the newest car first with GCC's and Clang's libraries and
-#: the oldest first with Microsoft's.
-_STEPS_NEWEST_CAR_FIRST = sys.platform != "win32"
-#: The arenas made in search of one with that order, before one is taken as it comes. One in
-#: four of six cars has it with GCC's library, one in thirteen with Microsoft's.
+#: are the same, so every arena here is made with one order: the newest car first, which is
+#: the order a hash set of GCC's or Clang's library has when no two cars share a bucket (one
+#: arena in four of six cars, with GCC's). With Microsoft's library the search for the oldest
+#: car first, which a set of its own with no shared bucket would have, found no arena of four
+#: cars or more in 400 on GitHub's Windows machines; whether the newest first is found there
+#: is not known yet: the warning of a search that fails says what order the arenas had.
+_STEPS_NEWEST_CAR_FIRST = True
+#: The arenas made in search of one with that order, before one is taken as it comes: 30 ms
+#: of them where none is found.
 _CAR_ORDER_TRIES = 400
+#: Of a search that finds none, the arenas whose order its warning tells.
+_CAR_ORDERS_TOLD = 12
 #: The arenas kept from one try to the next, so that the next one is elsewhere in memory.
 _CAR_ORDER_KEPT_ARENAS = 40
 _ROCKETSIM_TEAMS = {Team.BLUE: RocketSim.Team.BLUE, Team.ORANGE: RocketSim.Team.ORANGE}
@@ -129,36 +134,51 @@ def _new_arena_with_cars(car_bodies: Mapping[Car, CarBody],
     return arena, cars
 
 
-def _steps_cars_in(arena: RocketSim.Arena, order: Sequence[RocketSim.Car]) -> bool:
-    """Whether ``arena`` steps its cars in ``order``, which names them all.
+def _later_cars_take_the_pads(arena: RocketSim.Arena, cars: Sequence[RocketSim.Car],
+                              pairs: Sequence[Sequence[RocketSim.Car]]) -> bool:
+    """Whether ``arena`` steps the second car of each of ``pairs`` after the first.
 
-    Two cars are set in the air over a boost pad, out of each other's reach and of any other
-    pad's, and the arena is stepped a tick: the pad goes to the one stepped later. Each car is
-    set so with the next of ``order``, the pairs from the first car in one tick and those from
-    the second in another.
+    Each pair is set in the air over a boost pad of its own, out of each other's reach and of
+    any other pad's, every other car of ``cars`` (all the arena's) high above the pads, and the
+    arena is stepped a tick: a pad goes to the one of its two cars that is stepped later.
     The cars are left in the air, without boost, and the pads taken: whoever asks sets them.
     """
     pads = arena.get_boost_pads()
+    for pad in pads:
+        pad.set_state(RocketSim.BoostPadState(is_active=True, cooldown=0.0))
+    for index, car in enumerate(cars):                     # Above every pad, 400 uu apart.
+        car.set_state(RocketSim.CarState(
+            pos=RocketSim.Vec(400.0 * (index - len(cars) / 2), 0.0, 1000.0), boost=0.0))
+        car.set_controls(RocketSim.CarControls())
+    for (earlier, later), pad in zip(pairs, pads, strict=False):
+        spot = pad.get_pos()
+        for car, x in ((earlier, spot.x - 100.0), (later, spot.x + 100.0)):
+            car.set_state(RocketSim.CarState(
+                pos=RocketSim.Vec(x, spot.y, spot.z + 40.0), boost=0.0))
+    arena.step(1)
+    return not any(earlier.get_state().boost > 0.0 or later.get_state().boost == 0.0
+                   for earlier, later in pairs)
+
+
+def _steps_cars_in(arena: RocketSim.Arena, order: Sequence[RocketSim.Car]) -> bool:
+    """Whether ``arena`` steps its cars in ``order``, which names them all: each car is asked
+    about with the next of ``order``, the pairs from the first car in one tick and those from
+    the second in another (:func:`_later_cars_take_the_pads`)."""
     for first in (0, 1):
         pairs = [order[index:index + 2] for index in range(first, len(order) - 1, 2)]
-        if not pairs:
-            continue
-        for pad in pads:
-            pad.set_state(RocketSim.BoostPadState(is_active=True, cooldown=0.0))
-        for index, car in enumerate(order):                # Above every pad, 400 uu apart.
-            car.set_state(RocketSim.CarState(
-                pos=RocketSim.Vec(400.0 * (index - len(order) / 2), 0.0, 1000.0), boost=0.0))
-            car.set_controls(RocketSim.CarControls())
-        for (earlier, later), pad in zip(pairs, pads, strict=False):
-            spot = pad.get_pos()
-            for car, x in ((earlier, spot.x - 100.0), (later, spot.x + 100.0)):
-                car.set_state(RocketSim.CarState(
-                    pos=RocketSim.Vec(x, spot.y, spot.z + 40.0), boost=0.0))
-        arena.step(1)
-        if any(earlier.get_state().boost > 0.0 or later.get_state().boost == 0.0
-               for earlier, later in pairs):
+        if pairs and not _later_cars_take_the_pads(arena, order, pairs):
             return False
     return True
+
+
+def _stepping_order(arena: RocketSim.Arena, cars: Sequence[RocketSim.Car]) -> list[int]:
+    """The order ``arena`` steps ``cars`` in (all its cars, oldest first), as their places in
+    ``cars``: ``[2, 1, 0]`` steps the newest of three first. Found by asking about two cars
+    at a time, which takes a tick each."""
+    def before(one: int, other: int) -> int:
+        return -1 if _later_cars_take_the_pads(arena, cars, [(cars[one], cars[other])]) else 1
+
+    return sorted(range(len(cars)), key=functools.cmp_to_key(before))
 
 
 def _arena_of_fixed_car_order(car_bodies: Mapping[Car, CarBody]) -> tuple[
@@ -174,6 +194,7 @@ def _arena_of_fixed_car_order(car_bodies: Mapping[Car, CarBody]) -> tuple[
     """
     kept: list[tuple[RocketSim.Arena, list[RocketSim.Car]]] = []
     shifts = random.Random(0)                              # Its own: no other draw moves.
+    seen: list[str] = []
 
     def shift(body: CarBody) -> None:
         """Up to three cars more in the arena tried last: the next car is further on."""
@@ -189,13 +210,16 @@ def _arena_of_fixed_car_order(car_bodies: Mapping[Car, CarBody]) -> tuple[
             order.reverse()
         if _steps_cars_in(arena, order):
             return arena, cars, True
+        if len(seen) < _CAR_ORDERS_TOLD:
+            seen.append("".join(map(str, _stepping_order(arena, list(cars.values())))))
         if len(kept) >= _CAR_ORDER_KEPT_ARENAS:
             del kept[:-1]
         kept.append((arena, list(cars.values())))
     warnings.warn(
         f"no arena of {_CAR_ORDER_TRIES} steps its {len(car_bodies)} cars in the order every "
         "arena of soccar-gym is made with: this match may not replay step for step from its "
-        "seed and its controls", RuntimeWarning, stacklevel=4)
+        f"seed and its controls (the first arenas stepped them, 0 the oldest: {' '.join(seen)})",
+        RuntimeWarning, stacklevel=4)
     return arena, cars, False
 
 

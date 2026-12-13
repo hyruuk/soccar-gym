@@ -2,6 +2,7 @@
 respawns, and each tick's events."""
 
 import math
+import sys
 
 import pytest
 import RocketSim as rs
@@ -166,6 +167,22 @@ def _stepping_order(arena):
     return order[::-1] if engine._STEPS_NEWEST_CAR_FIRST else order
 
 
+#: Windows: whether arenas with the order are found there is read from GitHub's runs, since
+#: nobody has tried it on a Windows computer. A run that passes shows as XPASS.
+_ORDER_NOT_SEEN_ON_WINDOWS = pytest.mark.xfail(
+    sys.platform == "win32", strict=False,
+    reason="with Microsoft's library no arena of four cars or more was found in the order "
+           "searched for before; the order searched for now has not run there yet")
+
+
+@_ORDER_NOT_SEEN_ON_WINDOWS
+def test_the_order_an_arena_steps_its_cars_in_can_be_read():
+    arena = SoccarArena(3)
+    cars = [arena._rocketsim_cars[car] for car in arena.cars]
+    assert engine._stepping_order(arena._arena, cars) == [5, 4, 3, 2, 1, 0]
+
+
+@_ORDER_NOT_SEEN_ON_WINDOWS
 @pytest.mark.parametrize("team_size", [1, 2, 3])
 def test_every_arena_steps_its_cars_in_the_same_order(team_size):
     # RocketSim steps an arena's cars in the order of a hash set of their addresses, and a
@@ -195,14 +212,18 @@ def test_an_arena_without_the_order_is_given_with_a_warning(monkeypatch):
     asked = []
     monkeypatch.setattr(engine, "_steps_cars_in",
                         lambda arena, order: asked.append(len(order)) and False)
-    with pytest.warns(RuntimeWarning, match="no arena of 3 steps its 4 cars in the order .* "
-                                            "may not replay step for step"):
+    # The warning tells the order the arenas it tried had, for whoever reads it.
+    with pytest.warns(RuntimeWarning, match=r"no arena of 3 steps its 4 cars in the order .* "
+                                            r"may not replay step for step .*\(the first "
+                                            r"arenas stepped them, 0 the oldest: \d{4} \d{4} "
+                                            r"\d{4}\)"):
         arena = SoccarArena(2)
     assert asked == [4, 4, 4] and not arena.steps_cars_in_fixed_order
     arena.place_for_kickoff((0, 1))
     assert not arena.tick().touched
 
 
+@_ORDER_NOT_SEEN_ON_WINDOWS
 def test_arenas_given_the_same_controls_play_the_same_3v3():
     # Six cars sent at the ball meet around it, wheels on each other's roofs: what RocketSim
     # makes of it hangs on the order it steps them in.
