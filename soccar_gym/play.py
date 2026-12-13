@@ -23,9 +23,10 @@ players drive), ``--team-size`` and ``--seconds`` set. ``--team-size``, ``--seco
 
 With ``--scenario`` (or Training in the menu), the window plays attempts at scenarios
 (:mod:`soccar_gym.scenarios`): PACK is a pack's name or its ``.toml`` file, and PACK/SCENARIO
-one scenario of it; ``--list-scenarios`` lists them. An attempt waits under "Press any key to
-begin" and starts on any key or button, one that is not the car's too; ``--attempt-start
-countdown`` or ``now`` takes that step out, for an experiment. A moment after an attempt ends
+one scenario of it; ``--list-scenarios`` lists them. An attempt waits while its text is read,
+a paragraph a page: A (Enter) turns to the next page and, on the last, begins the attempt,
+without the car taking that press; B (Backspace) turns back. ``--attempt-start countdown`` or
+``now`` takes that step out, for an experiment. A moment after an attempt ends
 the next one starts: by default the next
 scenario after a pass and the same again after a fail, once through the pack. ``--passes``,
 ``--attempts``, ``--on-fail``, ``--rounds`` (or ``--loop``), ``--shuffle`` and ``--seed`` set
@@ -156,6 +157,11 @@ BETWEEN_ATTEMPTS_SECONDS = 1.5
 TRAINING_KEYS = {pygame.K_r: 0, pygame.K_n: 1, pygame.K_p: -1}
 TRAINING_BUTTONS = {pygame.CONTROLLER_BUTTON_DPAD_DOWN: 0, pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 1,
                     pygame.CONTROLLER_BUTTON_DPAD_LEFT: -1}
+#: While an attempt waits: the keys and the controller buttons for the next page of its text,
+#: which on the last page begin the attempt, and for the page before; and their names.
+PAGE_KEYS = {pygame.K_RETURN: 1, pygame.K_KP_ENTER: 1, pygame.K_BACKSPACE: -1}
+PAGE_BUTTONS = {pygame.CONTROLLER_BUTTON_A: 1, pygame.CONTROLLER_BUTTON_B: -1}
+PAGE_KEY_NAMES, PAGE_BUTTON_NAMES = ("Enter", "Backspace"), ("A", "B")
 #: The key and the controller button that play a scenario's demonstration, and how long its
 #: first frame stays up before it starts.
 DEMO_KEY, DEMO_BUTTON, DEMO_LEAD_SECONDS = pygame.K_h, pygame.CONTROLLER_BUTTON_DPAD_UP, 0.8
@@ -490,6 +496,10 @@ class PlayWindow:
         self._demo = False
         self._demo_from = 0.0
         self._let_go = True
+        #: Whether the player began the attempt under way, and the press that did, until it
+        #: is let go.
+        self._begun = False
+        self._begun_with: pygame.event.Event | None = None
         self._done = False
         self._pause: Menu | None = None
         self._env: SoccarEnv | None = None
@@ -555,6 +565,8 @@ class PlayWindow:
         if getattr(self, "_env", None) is not None:
             self._env.name_inputs(input_names(self._session().bindings,
                                               self._controller is not None))
+            self._env.show_pages(*(PAGE_BUTTON_NAMES if self._controller is not None
+                                   else PAGE_KEY_NAMES))
 
     def _window_size(self, session: PlaySettings) -> tuple[int, int]:
         return (self._screen or session.window) if session.fullscreen else session.window
@@ -792,10 +804,17 @@ class PlayWindow:
         if goes_on and not self._playing:
             self._next_attempt()
             return
-        if self._begins(event):
-            # Any key starts an attempt that waits, and what is held then counts at once.
-            self._env.begin()
-            self._let_go = True
+        turn = None
+        if event.type == pygame.KEYDOWN:
+            turn = PAGE_KEYS.get(event.key)
+        elif event.type == pygame.CONTROLLERBUTTONDOWN:
+            turn = PAGE_BUTTONS.get(event.button)
+        if turn is not None and self._waits():
+            # The next page of the scenario's text; past the last one, the attempt begins.
+            if not self._env.turn_page(turn) and turn > 0:
+                self._env.begin()
+                self._let_go, self._begun, self._begun_with = True, True, event
+            return
         step, demo = None, False
         if event.type == pygame.KEYDOWN and event.key not in self._bindings.keys:
             step, demo = TRAINING_KEYS.get(event.key), event.key == DEMO_KEY
@@ -813,18 +832,26 @@ class PlayWindow:
             self._progress.save()
         self._next_attempt()
 
-    def _begins(self, event: pygame.event.Event) -> bool:
-        """Whether ``event`` is a press that starts the player's attempt: any key or button,
-        but training's own, which do their own thing."""
-        if not self._playing or self._demo:
+    def _waits(self) -> bool:
+        """Whether the player's attempt has yet to start. One that was just begun does not
+        wait, though the env's latest sample still shows the step before."""
+        return (self._run is not None and self._playing and not self._demo
+                and not self._begun and self._env.sample()["phase"] == "countdown")
+
+    def _begin_held(self) -> bool:
+        """Whether the press that began the attempt is still held: until it is let go, the
+        car gets nothing, so that A, which begins an attempt, does not jump too."""
+        event = self._begun_with
+        if event is None:
             return False
         if event.type == pygame.KEYDOWN:
-            return event.key in self._bindings.keys or (
-                event.key not in TRAINING_KEYS and event.key != DEMO_KEY)
-        if event.type == pygame.CONTROLLERBUTTONDOWN:
-            return event.button in self._bindings.pad or (
-                event.button not in TRAINING_BUTTONS and event.button != DEMO_BUTTON)
-        return event.type == pygame.MOUSEBUTTONDOWN
+            held = bool(pygame.key.get_pressed()[event.key])
+        else:
+            held = self._controller is not None and bool(
+                self._controller.get_button(event.button))
+        if not held:
+            self._begun_with = None
+        return held
 
     def _demo_scenario(self) -> Any:
         """The scenario the run is at, if it has a demonstration; else None."""
@@ -876,6 +903,7 @@ class PlayWindow:
         if not run.finished:
             self._env.reset(seed=run.seed, options={"scenario": run.current})
             self._playing, self._let_go = True, False
+            self._begun, self._begun_with = False, None
             return
         titles = {scenario.name: scenario.title or scenario.name
                   for scenario in run.pack.scenarios}
@@ -1056,6 +1084,10 @@ class PlayWindow:
                 # What is still held from the attempt before starts nothing: an attempt starts
                 # on the first input after everything was let go of.
                 self._let_go = self._holds_nothing(action)
+                action = action * 0
+            if self._run is not None and (self._waits() or self._begin_held()):
+                # An attempt begins on the key that the display names, not on the car's
+                # controls; and that key's press is not the car's.
                 action = action * 0
             _, _, terminated, truncated, _ = self._env.step(action)
             self._playing = not (terminated or truncated)

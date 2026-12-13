@@ -185,7 +185,6 @@ def input_names(bindings: Bindings, on_controller: bool) -> dict[str, str]:
     names = {button.name.lower(): held(button)
              for button in (Button.JUMP, Button.BOOST, Button.POWERSLIDE, Button.BALL_CAM,
                             Button.AIR_ROLL_LEFT, Button.AIR_ROLL_RIGHT)}
-    names["any"] = "any button" if on_controller else "any key"
     if on_controller:
         # The triggers and the left stick drive, whatever else is bound.
         return {**names, "throttle": "the right trigger", "reverse": "the left trigger",

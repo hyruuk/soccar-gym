@@ -46,8 +46,6 @@ REASONS = {"goal": "Goal", "conceded": "Goal conceded", "touch": "Touched the ba
            "reverse": "Drove backward", "supersonic": "Supersonic", "drift": "Drifted",
            "double_jump": "Double jump", "dodge": "Flipped", "full_boost": "Boost full",
            "demolition": "Demolished"}
-#: What an attempt that waits for the player says, low on the screen.
-START_PROMPT = "Press {any} to begin"
 #: An axis of a car's controls counts as held past this.
 HELD = 0.3
 #: A lesson's words: their box, and how wide a line of them gets, of the frame's width.
@@ -122,7 +120,8 @@ def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hu
 
 
 def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
-                     input_names: Mapping[str, str] | None = None) -> Hud:
+                     input_names: Mapping[str, str] | None = None, page: int = 0,
+                     page_keys: tuple[str, str] | None = None) -> Hud:
     """The display of an attempt at a scenario: its clock (the time left, or the time played
     when it has no limit), the rings passed, and in the middle the scenario's title and
     instructions until it starts, then PASSED or FAILED and why. A lesson, a scenario with an
@@ -131,6 +130,12 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
 
     :param input_names: what holds each input the scenario's text names in braces, for this
         player (:func:`~soccar_gym.scenarios.model.worded`).
+    :param page: with ``page_keys``, which paragraph of the explanation is shown: one at a
+        time, in a box of its own.
+    :param page_keys: what a player presses for the next page, which on the last one begins
+        the attempt, and for the page before, ``("A", "B")``: the display then says so while
+        the attempt waits. None, where nobody turns pages: the whole explanation in one box,
+        and nothing about how the attempt starts.
     """
     scenario = status.scenario
     instructions = worded(scenario.instructions, input_names)
@@ -154,11 +159,27 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
         if match.phase_ticks_left > 0:
             return Hud(0, 0, clock, boost, str(_whole_seconds(match.phase_ticks_left)), None,
                        instructions, text=text, **values)
-        # It waits for the player: any key starts it.
+        hint = ""
+        if page_keys is not None:
+            text, hint = page_of(text, page, *page_keys)
         return Hud(0, 0, clock, boost, scenario.title or scenario.name, None,
-                   instructions, banner_size=64, text=text,
-                   hint=worded(START_PROMPT, input_names), **values)
+                   instructions, banner_size=64, text=text, hint=hint, **values)
     return Hud(0, 0, clock, boost, hint=instructions if scenario.explanation else "", **values)
+
+
+def page_of(paragraphs: Sequence[str], page: int, next_key: str,
+            previous_key: str) -> tuple[tuple[str, ...], str]:
+    """One page of ``paragraphs``, a paragraph a page, and what the display says under it:
+    where the reader is, the key for the next page, which begins the attempt on the last one
+    (or where there is nothing to read), and from the second page on the key for the one
+    before."""
+    page = min(max(page, 0), max(len(paragraphs) - 1, 0))
+    last = page >= len(paragraphs) - 1
+    parts = [f"{page + 1}/{len(paragraphs)}"] if len(paragraphs) > 1 else []
+    parts.append(f"Press {next_key} to {'begin' if last else 'continue'}")
+    if page > 0:
+        parts.append(f"{previous_key}: previous page")
+    return tuple(paragraphs[page:page + 1]), "   ·   ".join(parts)
 
 
 def held_inputs(controls: Controls, on_ground: bool) -> tuple[str, ...]:

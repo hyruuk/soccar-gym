@@ -62,6 +62,8 @@ class SoccarView:
         self._notice: Notice | None = None
         self._ball_cam, self._ball_cam_held = True, False
         self._input_names: dict[str, str] = {}
+        self._page_keys: tuple[str, str] | None = None
+        self._page = 0
         self._example = False
         self._held_ago: dict[str, float] = {}
         self._frame: np.ndarray | None = None
@@ -96,6 +98,12 @@ class SoccarView:
             example's inputs, for whoever watches it to learn them.
         """
         self._example, self._held_ago = example, {}
+        # A scenario that is played again opens on its last page: it was read, and what
+        # begins the attempt is one press away.
+        again = (self._snapshot is not None and None not in (self._snapshot.scenario,
+                                                             snapshot.scenario)
+                 and self._snapshot.scenario.scenario == snapshot.scenario.scenario)
+        self._page = max(_pages(snapshot) - 1, 0) if again else 0
         self._ball_cam = snapshot.scenario is None or snapshot.scenario.scenario.ball_cam
         self._ball_cam_held = False
         car = snapshot.car(self.car)
@@ -113,6 +121,24 @@ class SoccarView:
         (:func:`~soccar_gym.scenarios.model.worded`)."""
         if dict(names) != self._input_names:
             self._input_names, self._frame = dict(names), None
+
+    def show_pages(self, next_key: str, previous_key: str) -> None:
+        """Show a scenario's explanation a paragraph at a time while its attempt waits, and
+        under it what turns the pages: ``next_key`` for the next one, which on the last page
+        begins the attempt, ``previous_key`` for the one before. For frames a player reads,
+        who then turns them with :meth:`turn_page`."""
+        if (next_key, previous_key) != self._page_keys:
+            self._page_keys, self._frame = (next_key, previous_key), None
+
+    def turn_page(self, step: int) -> bool:
+        """Show the explanation's page ``step`` after this one (before it, below zero);
+        False if there is none, as on the last page, or if no attempt waits."""
+        status = None if self._snapshot is None else self._snapshot.scenario
+        if status is None or not status.waiting or not 0 <= self._page + step < _pages(
+                self._snapshot):
+            return False
+        self._page, self._frame = self._page + step, None
+        return True
 
     def press_ball_cam(self, is_held: bool) -> None:
         """The ball cam button, held or not: a press switches between car cam and ball cam."""
@@ -152,7 +178,7 @@ class SoccarView:
             car = self._snapshot.car(self.car)
             if self._snapshot.scenario is not None:
                 hud = scenario_hud_for(self._snapshot.scenario, self._snapshot.match, car.boost,
-                                       self._input_names)
+                                       self._input_names, self._page, self._page_keys)
                 if self._example and self._snapshot.scenario.outcome is None:
                     # In a fixed order, so that a box does not jump about as others come.
                     order = ("reverse", "throttle", "boost", "powerslide", "jump", "left",
@@ -221,6 +247,13 @@ class SoccarView:
         return Scene(camera, None if ball is None else tuple(ball), cars, snapshot.pads_active,
                      (tuple(axes.forward.tolist()), tuple(axes.right.tolist()),
                       tuple(axes.up.tolist())), self._demolitions, _gate_rings(snapshot))
+
+
+def _pages(snapshot: Snapshot) -> int:
+    """How many paragraphs the explanation of ``snapshot``'s scenario has."""
+    if snapshot.scenario is None:
+        return 0
+    return sum(1 for line in snapshot.scenario.scenario.explanation.splitlines() if line.strip())
 
 
 def _looked_at(snapshot: Snapshot) -> np.ndarray | None:

@@ -18,10 +18,13 @@ soccar-play --scenario my-pack.toml       # a pack of your own, by its file
 soccar-scenarios fetch                    # 295 more packs, the community's: see below
 ```
 
-Or Training in the start menu. An attempt waits under "Press any key to begin" and starts on
-any key or button, one of the car's or not (what was still held from the attempt before
-starts nothing). `--attempt-start countdown` or `--attempt-start now` takes that step out of
-every scenario, for an experiment: the attempt then starts by itself. A moment after it ends
+Or Training in the start menu. An attempt waits under "Press A to begin" (Enter on the
+keyboard): the car's controls do not start it, and the press that does is not given to the
+car, so A begins without a jump. A scenario's explanation is read first, a paragraph a page,
+each in a box of its own: A (Enter) turns to the next, B (Backspace) to the one before, and
+a scenario that is played again opens on its last page. `--attempt-start countdown` or
+`--attempt-start now` takes that step out of every scenario, for an experiment: the attempt
+then starts by itself, and a countdown shows the whole explanation in one box. A moment after it ends
 the next one starts: the next scenario after a pass, the same
 one again after a fail. R starts the attempt over, N and P step to the next and the previous
 scenario, Enter goes on at once (a controller: the D-pad's down, right and left, and A; with
@@ -70,11 +73,14 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   seed. The same arguments, seed, options and actions give the same attempt, in another
   process too.
 - `attempt_start`: `"input"` (the default: everything holds still until the first action that
-  is not neutral, under "Press any key to begin" in the frames), `"countdown"` (after
-  `attempt_countdown` seconds) or `"now"`; `reset(options={"attempt_start": "now"})` sets it
-  for one episode. `env.begin()` starts an attempt that waits without an action: the play
-  window calls it for a key that is not one of the car's. It is no action, so an attempt
-  started that way replays from the step its samples show as its first live one.
+  is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`;
+  `reset(options={"attempt_start": "now"})` sets it for one episode. `env.begin()` starts an
+  attempt that waits without an action. It is no action, so an attempt started that way
+  replays from the step its samples show as its first live one.
+- For frames that a player reads, as the play window's: `env.show_pages("A", "B")` shows an
+  explanation a paragraph at a time, with "Press A to continue" under it ("Press A to begin"
+  on the last page), `env.turn_page(1)` and `env.turn_page(-1)` turn the pages, and the
+  window calls `env.begin()` past the last one, giving the car nothing until then.
 - Ball cam looks at the ball and at nothing else, as in Rocket League. A scenario without a
   ball is seen on car cam, its rings too.
 - Examples to learn from: `reset(options={"demonstrate": True})` has the scenario's example
@@ -187,7 +193,8 @@ one_way = false                    # true: only along the normal counts
 ```
 
 **A lesson.** A scenario with an `explanation` shows it in a box under the title until the
-attempt starts, a paragraph for each line of it, and keeps its `instructions` low on the
+attempt starts, a paragraph for each line of it (in the play window a paragraph at a time),
+and keeps its `instructions` low on the
 screen while it is played. In both texts an input is named in braces, and the display puts
 what holds it for the player in its place: the key or the button it is bound to, on the device
 they play with (`Hold {boost}` reads "Hold X" on a controller with the default bindings, "Hold

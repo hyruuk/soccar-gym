@@ -91,14 +91,13 @@ def test_inputs_are_named_by_what_holds_them_on_the_players_device():
         "throttle": "W", "reverse": "S", "steer": "A and D", "pitch": "W and S",
         "forward": "W", "jump": "the right mouse button", "boost": "the left mouse button",
         "powerslide": "Left Shift", "ball_cam": "Space", "air_roll_left": "Q",
-        "air_roll_right": "E", "any": "any key"}
+        "air_roll_right": "E"}
     controller = input_names(Bindings(), on_controller=True)
     assert controller == {
         "throttle": "the right trigger", "reverse": "the left trigger",
         "steer": "the left stick", "pitch": "the left stick",
         "forward": "the left stick forward", "jump": "A", "boost": "X", "powerslide": "B",
-        "ball_cam": "Y", "air_roll_left": "Q", "air_roll_right": "E",    # no button: its key
-        "any": "any button"}
+        "ball_cam": "Y", "air_roll_left": "Q", "air_roll_right": "E"}    # no button: its key
     bound = Bindings().bind(Button.AIR_ROLL_LEFT, "pad:leftshoulder").clear(Button.BALL_CAM,
                                                                            "keyboard")
     assert input_names(bound, True)["air_roll_left"] == "LB"

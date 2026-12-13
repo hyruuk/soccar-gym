@@ -489,12 +489,26 @@ class SoccarEnv(gymnasium.Env):
     def begin(self) -> None:
         """Start an attempt that waits for the player's first input (``attempt_start="input"``)
         without one: the next step is its first. The play window calls it when the player
-        presses a key that is not one of the car's controls, so that any key starts an
-        attempt. It is no action: an attempt started this way is replayed from the step it
+        presses the key that begins an attempt, and gives the car nothing until then. It is
+        no action: an attempt started this way is replayed from the step it
         became live at, which its samples show (``phase``). It changes nothing in a match, nor
         in an attempt that counts down, is live or is over."""
         if self._pack is not None and self._simulation is not None:
             self._simulation.begin_attempt()
+
+    def show_pages(self, next_key: str, previous_key: str) -> None:
+        """Have the frames show a scenario's explanation a paragraph at a time while its
+        attempt waits, each in a box of its own, with what turns the pages named under it:
+        ``show_pages("A", "B")`` reads "Press A to continue", on the last page "Press A to
+        begin", and from the second on "B: previous page". For a player who reads them: the play
+        window, which then turns them with :meth:`turn_page` and starts the attempt with
+        :meth:`begin`. Without it the whole explanation is in one box."""
+        self._view.show_pages(next_key, previous_key)
+
+    def turn_page(self, step: int) -> bool:
+        """Show the explanation's next page (``step`` 1) or the one before (-1); False if
+        there is none, as on the last page, or if no attempt waits."""
+        return self._view.turn_page(step)
 
     def name_inputs(self, names: Mapping[str, str]) -> None:
         """Say what holds each input for the player who watches the frames, ``{"boost": "X",

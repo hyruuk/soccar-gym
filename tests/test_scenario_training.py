@@ -300,6 +300,9 @@ _WINDOW = textwrap.dedent("""
     told["after_demo"] = (scenario(), window._env.sample()["phase"], len(window._run.results),
                           not window._demo)
     held.update({pygame.K_w, "boost"})
+    frames(5)
+    told["controls_alone"] = window._env.sample()["phase"]
+    press(pygame.K_RETURN)
     frames(200)
     held.clear()
     told["after_a_pass"] = (scenario(), window._env.sample()["phase"])
@@ -308,6 +311,7 @@ _WINDOW = textwrap.dedent("""
     told["after_n"] = scenario()
     press(pygame.K_p)
     told["after_p"] = scenario()
+    press(pygame.K_RETURN)
     held.add(pygame.K_w)
     frames(5)
     told["live"] = (window._env.sample()["phase"], window._footer())
@@ -315,10 +319,6 @@ _WINDOW = textwrap.dedent("""
     held.clear()
     frames(2)
     told["after_r"] = (scenario(), window._env.sample()["phase"])
-    press(pygame.K_x)
-    told["any_key"] = window._env.sample()["phase"]
-    press(pygame.K_r)
-    told["r_after_any_key"] = window._env.sample()["phase"]
 
     def push(button):
         pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=button))
@@ -332,6 +332,7 @@ _WINDOW = textwrap.dedent("""
             window._controller = None
 
     told["pad_footer"] = footer_with_a_controller()
+    push(pygame.CONTROLLER_BUTTON_A)
     held.add(pygame.K_w)
     frames(5)
     live = window._env.sample()["phase"]
@@ -396,8 +397,8 @@ def test_the_window_plays_a_run_and_its_keys_start_over_and_step(tmp_path):
     assert (told["after_n"], told["after_p"]) == ("basics/slalom", "basics/rolling-ball")
     assert told["live"] == ["play", ""]
     assert told["after_r"] == ["basics/rolling-ball", "countdown"]
-    # Any key starts an attempt that waits, one that is not the car's too; R is training's.
-    assert (told["any_key"], told["r_after_any_key"]) == ("play", "countdown")
+    # The car's controls do not start an attempt: Enter does (a controller's A).
+    assert told["controls_alone"] == "countdown"
     # A controller: the D-pad's down starts the attempt over, its up shows the example, and
     # with one plugged in the footer names its buttons.
     assert told["pad_footer"] == "2 of 10   ·   D-pad down again   ·   right next   ·   left " \

@@ -14,7 +14,7 @@ from soccar_gym.controls import NO_CONTROLS, Controls
 from soccar_gym.engine import SoccarArena
 from soccar_gym.env import SoccarEnv
 from soccar_gym.hud import (FAILED, PASSED, HudPainter, held_inputs, hud_for, input_words,
-                            scenario_hud_for)
+                            page_of, scenario_hud_for)
 from soccar_gym.match import Match
 from soccar_gym.renderer import GATE, Camera, GateRing, Renderer, Scene
 from soccar_gym.scenarios import PLAYER, BallStart, CarStart, Gate, Scenario
@@ -87,21 +87,66 @@ def test_a_lesson_shows_its_explanation_until_it_starts_and_its_instructions_as_
     waiting = scenario_hud_for(status, match, 100.0, ON_A_CONTROLLER)
     assert (waiting.banner, waiting.caption) == ("Boost", "Hold X until the car is supersonic")
     assert waiting.text == ("Hold X with the right trigger.", "The left stick is not needed here.")
-    # It waits for the player, and says what starts it.
-    assert waiting.hint == "Press any button to begin"
+    assert waiting.hint == ""
     # Nobody said what holds what: the inputs by their own names.
-    generic = scenario_hud_for(status, match, 100.0)
-    assert generic.text[0] == "Hold the boost button with the throttle."
-    assert generic.hint == "Press any key to begin"
+    assert scenario_hud_for(status, match, 100.0).text[0] == \
+        "Hold the boost button with the throttle."
     simulation.step({PLAYER: Controls(throttle=1.0)})
     playing = simulation.snapshot()
     played = scenario_hud_for(playing.scenario, playing.match, 100.0, ON_A_CONTROLLER)
     assert (played.text, played.hint) == ((), "Hold X until the car is supersonic")
-    # A scenario that is no lesson keeps the screen clear while it is played; it says what
-    # starts it too, but not while it counts down.
+    # A scenario that is no lesson keeps the screen clear while it is played.
     assert hud_after(OPEN_GOAL, NO_CONTROLS, 30).hint == ""
-    assert hud_after(OPEN_GOAL, NO_CONTROLS, 1, start="input").hint == "Press any key to begin"
-    assert hud_after(OPEN_GOAL, NO_CONTROLS, 1, start="countdown").hint == ""
+
+
+def test_a_player_reads_a_lessons_explanation_a_page_at_a_time_and_begins_on_the_last():
+    simulation = attempt_simulation(LESSON, start="input")
+    status, match = simulation.snapshot().scenario, simulation.snapshot().match
+
+    def page(number):
+        hud = scenario_hud_for(status, match, 100.0, ON_A_CONTROLLER, number, ("A", "B"))
+        return hud.text, hud.hint
+
+    assert page(0) == (("Hold X with the right trigger.",), "1/2   ·   Press A to continue")
+    assert page(1) == (("The left stick is not needed here.",),
+                       "2/2   ·   Press A to begin   ·   B: previous page")
+    # A scenario with nothing to read says what begins it; one page has no count.
+    waiting = attempt_simulation(OPEN_GOAL, start="input").snapshot()
+    assert scenario_hud_for(waiting.scenario, waiting.match, 0.0, None, 0,
+                            ("Enter", "Backspace")).hint == "Press Enter to begin"
+    assert page_of(["One."], 0, "A", "B") == (("One.",), "Press A to begin")
+    # A countdown is nobody's to begin: the whole text, and no key.
+    counting = attempt_simulation(LESSON, start="countdown").snapshot()
+    hud = scenario_hud_for(counting.scenario, counting.match, 0.0, None, 0, ("A", "B"))
+    assert (len(hud.text), hud.hint, hud.banner) == (2, "", "3")
+
+
+def test_a_view_turns_the_pages_and_opens_a_scenario_played_again_on_its_last_page():
+    view = SoccarView(PLAYER, CameraSettings())
+    simulation = attempt_simulation(LESSON, start="input")
+    view.start(simulation.snapshot())
+    assert len(view.contents()[1].text) == 2 and not view.contents()[1].hint
+    view.show_pages("A", "B")
+    assert view.contents()[1].hint == "1/2   ·   Press A to continue"
+    assert not view.turn_page(-1) and view.turn_page(1) and not view.turn_page(1)
+    assert view.contents()[1].text == ("The stick is not needed here.",)
+    assert view.turn_page(-1) and view.contents()[1].hint == "1/2   ·   Press A to continue"
+    # The same scenario again: it was read. Another one: from its first page.
+    view.start(attempt_simulation(LESSON, start="input").snapshot())
+    assert view.contents()[1].hint == "2/2   ·   Press A to begin   ·   B: previous page"
+    view.start(attempt_simulation(OPEN_GOAL, start="input").snapshot())
+    assert view.contents()[1].hint == "Press A to begin" and not view.turn_page(1)
+    view.start(attempt_simulation(LESSON, start="input").snapshot())
+    assert view.contents()[1].hint == "1/2   ·   Press A to continue"
+    # Nothing to turn once the attempt is live.
+    simulation = attempt_simulation(LESSON, start="now")
+    view.start(simulation.snapshot())
+    assert not view.turn_page(-1)
+    env = SoccarEnv(scenario="tutorial-controls/drive")
+    env.reset(seed=0)
+    env.show_pages("Enter", "Backspace")
+    assert env.turn_page(1) and not env.turn_page(1)
+    assert env._view.contents()[1].hint == "2/2   ·   Press Enter to begin   ·   Backspace: previous page"
 
 
 def test_an_attempt_that_waits_can_be_begun_without_an_input():
