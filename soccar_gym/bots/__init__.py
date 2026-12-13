@@ -27,6 +27,9 @@ from ..match import Car, CarBody, MatchState
 #: The bots a match can name, and the one that drives a car when it names none.
 BOT_NAMES = ("chaser", "beast")
 DEFAULT_BOT = "chaser"
+#: Nobody at the wheel: a car that stands where it was put, for a scenario that needs one. A
+#: scenario's file can name it; the menus offer the bots that play.
+PARKED = "parked"
 #: What a match can do with a car whose hosted bot's program has failed: raise the failure,
 #: leave the car idle, or hand it to the chaser.
 BOT_FAILURE_POLICIES = ("raise", "idle", "chaser")
@@ -87,11 +90,20 @@ class Driver(Protocol):
         """The controls for its car over the step that starts at ``view``."""
 
 
+class ParkedDriver:
+    """Nobody at the wheel: the car is left alone."""
+
+    def controls(self, view: BotView) -> Controls:
+        return Controls()
+
+
 def make_driver(name: str, car: Car, cars: Sequence[Car]) -> Driver:
     """The bot ``name`` at the wheel of ``car``, one of a match's ``cars``.
 
-    :raises ValueError: ``name`` is not one of :data:`BOT_NAMES`.
+    :raises ValueError: ``name`` is not one of :data:`BOT_NAMES`, nor :data:`PARKED`.
     """
+    if name == PARKED:
+        return ParkedDriver()
     if name == "chaser":
         from .chaser import ChaserDriver
         return ChaserDriver(car)

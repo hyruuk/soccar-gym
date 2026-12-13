@@ -6,8 +6,8 @@ import pytest
 from soccar_gym.camera import CameraSettings
 from soccar_gym.controls import Button, InputMode
 from soccar_gym.settings import (AUTO_MAX_HEIGHT, Bindings, PlaySettings, SettingsError,
-                                    binding_label, bot_seats, load_settings, save_settings,
-                                    seat_names, settings_text)
+                                    binding_label, bot_seats, input_names, load_settings,
+                                    save_settings, seat_names, settings_text)
 
 
 def test_a_missing_file_gives_the_defaults(tmp_path):
@@ -42,7 +42,8 @@ def test_a_file_sets_only_what_it_names(tmp_path):
     settings = load_settings(path)
     assert settings.camera.field_of_view == 95 and settings.camera.distance == 270
     assert settings.bindings[Button.JUMP] == ("key:space",)
-    assert settings.bindings[Button.BOOST] == ("mouse:left", "pad:b")
+    assert settings.bindings[Button.BOOST] == ("mouse:left", "pad:x")
+    assert settings.bindings[Button.POWERSLIDE] == ("key:left shift", "pad:b")
     assert settings.fullscreen
 
 
@@ -82,6 +83,27 @@ def test_a_binding_replaces_only_the_one_on_its_device():
     assert bindings.clear(Button.JUMP, "keyboard")[Button.JUMP] == ("pad:a",)
     assert bindings.on(Button.JUMP, "controller") == "pad:a"
     assert bindings.on(Button.AIR_ROLL_LEFT, "controller") is None
+
+
+def test_inputs_are_named_by_what_holds_them_on_the_players_device():
+    keyboard = input_names(Bindings(), on_controller=False)
+    assert keyboard == {
+        "throttle": "W", "reverse": "S", "steer": "A and D", "pitch": "W and S",
+        "forward": "W", "jump": "the right mouse button", "boost": "the left mouse button",
+        "powerslide": "Left Shift", "ball_cam": "Space", "air_roll_left": "Q",
+        "air_roll_right": "E"}
+    controller = input_names(Bindings(), on_controller=True)
+    assert controller == {
+        "throttle": "the right trigger", "reverse": "the left trigger",
+        "steer": "the left stick", "pitch": "the left stick",
+        "forward": "the left stick forward", "jump": "A", "boost": "X", "powerslide": "B",
+        "ball_cam": "Y", "air_roll_left": "Q", "air_roll_right": "E"}    # no button: its key
+    bound = Bindings().bind(Button.AIR_ROLL_LEFT, "pad:leftshoulder").clear(Button.BALL_CAM,
+                                                                           "keyboard")
+    assert input_names(bound, True)["air_roll_left"] == "LB"
+    assert input_names(bound, False)["ball_cam"] == "Y"
+    none = bound.clear(Button.BALL_CAM, "controller")
+    assert "none is bound" in input_names(none, False)["ball_cam"]
 
 
 def test_bindings_resolve_to_pygames_numbers():

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,8 +19,9 @@ import numpy as np
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
+from .controls import Controls  # noqa: E402
 from .match import TICKS_PER_SECOND, Car, MatchState, Phase, Team  # noqa: E402
-from .scenarios.model import ScenarioStatus, chain_of  # noqa: E402
+from .scenarios.model import ScenarioStatus, chain_of, worded  # noqa: E402
 
 FONT_FILE = Path(__file__).resolve().parent / "fonts" / "RussoOne-Regular.ttf"
 #: GO! stays up this long after a kickoff goes live.
@@ -40,7 +42,15 @@ REASONS = {"goal": "Goal", "conceded": "Goal conceded", "touch": "Touched the ba
            "save": "Saved",
            "wall_touch": "Touched the ball from the wall", "fast_aerial": "Fast aerial",
            "carry": "Carried the ball", "flick": "Flick", "wavedash": "Wavedash",
-           "half_flip": "Half-flip", "speed_flip": "Speed flip"}
+           "half_flip": "Half-flip", "speed_flip": "Speed flip",
+           "reverse": "Drove backward", "supersonic": "Supersonic", "drift": "Drifted",
+           "double_jump": "Double jump", "dodge": "Flipped", "full_boost": "Boost full",
+           "demolition": "Demolished"}
+#: An axis of a car's controls counts as held past this.
+HELD = 0.3
+#: A lesson's words: their box, and how wide a line of them gets, of the frame's width.
+TEXT_BOX = (10, 13, 20, 200)
+TEXT_WIDTH = 0.6
 #: The boost ring runs clockwise from the bottom left (225 degrees) over the top to the bottom
 #: right, as Rocket League's does.
 _BOOST_START, _BOOST_SWEEP = 225.0, 270.0
@@ -61,6 +71,11 @@ class Hud:
     :ivar banner_color: the banner's color, over its team's; None for the team's, or white.
     :ivar banner_size: the height of the banner's text, in pixels of a frame 720 high.
     :ivar caption_size: the same for the caption.
+    :ivar text: paragraphs under the caption, in a box: a lesson's words. With them the
+        banner sits higher.
+    :ivar hint: one line low on the screen, or "": what a lesson asks for, while it is played.
+    :ivar inputs: what the car is held with, each in a box of its own in a row under the hint:
+        an example's inputs, as it plays.
     """
 
     blue_score: int
@@ -75,6 +90,9 @@ class Hud:
     banner_color: tuple[int, int, int] | None = None
     banner_size: int = 110
     caption_size: int = 38
+    text: tuple[str, ...] = ()
+    hint: str = ""
+    inputs: tuple[str, ...] = ()
 
 
 def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hud:
@@ -101,11 +119,19 @@ def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hu
                banner_team, caption)
 
 
-def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float) -> Hud:
+def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
+                     input_names: Mapping[str, str] | None = None) -> Hud:
     """The display of an attempt at a scenario: its clock (the time left, or the time played
     when it has no limit), the rings passed, and in the middle the scenario's title and
-    instructions until it starts, then PASSED or FAILED and why."""
+    instructions until it starts, then PASSED or FAILED and why. A lesson, a scenario with an
+    explanation, shows that too until it starts, and keeps its instructions on screen while
+    it is played.
+
+    :param input_names: what holds each input the scenario's text names in braces, for this
+        player (:func:`~soccar_gym.scenarios.model.worded`).
+    """
     scenario = status.scenario
+    instructions = worded(scenario.instructions, input_names)
     if status.ticks_left is None:
         clock = _minutes(status.ticks // TICKS_PER_SECOND)
     else:
@@ -121,12 +147,41 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float) ->
                        banner_color=PASSED, **values)
         return Hud(0, 0, clock, boost, "FAILED", None, reason, banner_color=FAILED, **values)
     if status.waiting:
+        text = tuple(worded(line, input_names) for line in scenario.explanation.splitlines()
+                     if line.strip())
         if match.phase_ticks_left > 0:
             return Hud(0, 0, clock, boost, str(_whole_seconds(match.phase_ticks_left)), None,
-                       scenario.instructions, **values)
+                       instructions, text=text, **values)
         return Hud(0, 0, clock, boost, scenario.title or scenario.name, None,
-                   scenario.instructions, banner_size=64, **values)
-    return Hud(0, 0, clock, boost, **values)
+                   instructions, banner_size=64, text=text, **values)
+    return Hud(0, 0, clock, boost, hint=instructions if scenario.explanation else "", **values)
+
+
+def held_inputs(controls: Controls, on_ground: bool) -> tuple[str, ...]:
+    """What a player holds to give a car ``controls``, as names of :func:`input_words`: the
+    buttons, and the ways the stick is pushed. A roll is the powerslide button with the stick
+    pushed aside, which is how the stick rolls a car in the air."""
+    aside = controls.steer if on_ground else (controls.yaw or controls.roll)
+    rolls = not on_ground and abs(controls.roll) > HELD
+    return tuple(name for name, held in (
+        ("throttle", controls.throttle > HELD), ("reverse", controls.throttle < -HELD),
+        ("left", aside < -HELD), ("right", aside > HELD),
+        ("forward", not on_ground and controls.pitch < -HELD),
+        ("back", not on_ground and controls.pitch > HELD),
+        ("jump", controls.jump), ("boost", controls.boost),
+        ("powerslide", controls.handbrake or rolls)) if held)
+
+
+def input_words(held: Sequence[str], input_names: Mapping[str, str] | None = None) -> tuple:
+    """Each of ``held`` (:func:`held_inputs`) as a display names it: what it does, and for a
+    button, what holds it for this player: ``"Boost: X"``, ``"Left"``."""
+    names = input_names or {}
+    words = {"throttle": "Throttle", "reverse": "Reverse", "jump": "Jump", "boost": "Boost",
+             "powerslide": "Powerslide", "left": "Left", "right": "Right",
+             "forward": "Forward", "back": "Back"}
+    buttons = ("throttle", "reverse", "jump", "boost", "powerslide")
+    return tuple(f"{words[name]}: {names[name].removeprefix('the ')}"
+                 if name in buttons and name in names else words[name] for name in held)
 
 
 def _reason(status: ScenarioStatus) -> str:
@@ -170,6 +225,11 @@ class HudPainter:
         self._boost_meter(surface, hud.boost)
         if hud.banner:
             self._banner(surface, hud)
+        if hud.hint:
+            hint = self._text(hud.hint, 26, WHITE, outlined=True)
+            self._blit_centred(surface, hint, (self.width / 2, self.height * 0.85))
+        if hud.inputs:
+            self._inputs(surface, hud.inputs)
         del surface
         painted.flags.writeable = False
         return painted
@@ -260,12 +320,65 @@ class HudPainter:
         if hud.banner_color is not None:
             color = hud.banner_color
         banner = self._text(hud.banner, hud.banner_size, color, outlined=True)
-        centre_y = self.height * 0.33
+        centre_y = self.height * (0.2 if hud.text else 0.33)
         self._blit_centred(surface, banner, (self.width / 2, centre_y))
+        bottom = centre_y + banner.get_height() / 2
         if hud.caption:
             caption = self._text(hud.caption, hud.caption_size, WHITE, outlined=True)
-            self._blit_centred(surface, caption, (self.width / 2, centre_y + banner.get_height() / 2
-                                                  + caption.get_height() / 2))
+            self._blit_centred(surface, caption, (self.width / 2,
+                                                  bottom + caption.get_height() / 2))
+            bottom += caption.get_height()
+        if hud.text:
+            self._paragraphs(surface, hud.text, bottom + self._pixels(14))
+
+    def _inputs(self, surface: pygame.Surface, inputs: Sequence[str]) -> None:
+        """``inputs`` side by side, each in a box, centred under where the hint goes."""
+        pad, gap = self._pixels(10), self._pixels(8)
+        images = [self._text(text, 20, WHITE) for text in inputs]
+        height = images[0].get_height() + pad
+        x = (self.width - sum(image.get_width() + 2 * pad for image in images)
+             - gap * (len(images) - 1)) // 2
+        top = round(self.height * 0.915 - height / 2)
+        for image in images:
+            box = pygame.Surface((image.get_width() + 2 * pad, height), pygame.SRCALPHA)
+            pygame.draw.rect(box, TEXT_BOX, box.get_rect(), border_radius=self._pixels(8))
+            box.blit(image, image.get_rect(center=box.get_rect().center))
+            surface.blit(box, (x, top))
+            x += box.get_width() + gap
+
+    def _paragraphs(self, surface: pygame.Surface, paragraphs: Sequence[str], top: float) -> None:
+        """``paragraphs`` in a box whose top is at ``top``, each wrapped to the box's width
+        and centred, with a gap between two."""
+        size, pad, gap = 23, self._pixels(18), self._pixels(10)
+        wide = self.width * TEXT_WIDTH
+        self._text("", size, WHITE)                     # The font, for measuring.
+        font = self._fonts[size]
+        lines: list[str | None] = []
+        for paragraph in paragraphs:
+            if lines:
+                lines.append(None)
+            line = ""
+            for word in paragraph.split():
+                longer = f"{line} {word}".strip()
+                if line and font.size(longer)[0] > wide:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = longer
+            lines.append(line)
+        step = font.get_linesize()
+        height = sum(gap if line is None else step for line in lines) + 2 * pad
+        box = pygame.Surface((round(wide) + 2 * pad, height), pygame.SRCALPHA)
+        pygame.draw.rect(box, TEXT_BOX, box.get_rect(), border_radius=self._pixels(12))
+        surface.blit(box, box.get_rect(midtop=(self.width // 2, round(top))))
+        y = top + pad
+        for line in lines:
+            if line is None:
+                y += gap
+                continue
+            image = self._text(line, size, WHITE)
+            surface.blit(image, image.get_rect(midtop=(self.width // 2, round(y))))
+            y += step
 
 
 def _arc(centre: float, radius: float, width: float, sweep: float) -> list[tuple[float, float]]:

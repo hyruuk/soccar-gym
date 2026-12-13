@@ -36,6 +36,15 @@ player's car did or that happened to the ball during a tick (:data:`MARKS`):
                   a dodge :data:`SPEED_FLIP_DEGREES` off straight ahead, its nose never more
                   than :data:`SPEED_FLIP_NOSE_DEGREES` below level on the way: a diagonal
                   flip, cancelled
+``reverse``       the car drove backward on its wheels, at :data:`REVERSE_SPEED` or more
+``supersonic``    the car reached supersonic speed, which takes the boost
+``drift``         the car slid for :data:`DRIFT_SECONDS` on its wheels with the powerslide
+                  held: its path :data:`DRIFT_DEGREES` or more off its nose, at
+                  :data:`DRIFT_SPEED` or more
+``double_jump``   the car jumped a second time in the air, the stick let go
+``dodge``         the car dodged: a second jump with the stick pushed, which flips it
+``full_boost``    the car's boost came to 100, from less
+``demolition``    another car was demolished
 ``time``          the time limit ran out (with ``after_time="until_ball_lands"``, the ball
                   then touched the floor, or still hangs where it was set, untouched)
 ================  ============================================================================
@@ -52,6 +61,10 @@ touch that is not that mark again, nor the chain's next, takes the chain back to
 the goal has to come off the touch in the air, not off a tap on the floor after it. A scenario
 that passes on ``"aerial_touch then goal"`` and fails on ``"goal"`` is failed by a goal scored
 any other way, since a tick with both passes.
+
+A scenario's ``instructions`` and ``explanation`` can name the player's inputs in braces,
+``"Hold {boost}"`` (:data:`INPUT_NAMES`): whoever shows the text puts in what holds that input
+for this player, a key or a controller's button (:func:`worded`).
 
 Where the numbers of the trick marks come from. ``carry``, ``flick`` and ``wavedash`` are as
 rocket-drills and subtr-actor, two published analysers of Rocket League play, count them. The
@@ -103,9 +116,17 @@ HALF_FLIP_SECONDS, HALF_FLIP_DEGREES = 1.5, 135.0
 #: A speed flip's dodge is this far off straight ahead, lands this soon, and keeps the nose
 #: at most this far below level.
 SPEED_FLIP_DEGREES, SPEED_FLIP_SECONDS, SPEED_FLIP_NOSE_DEGREES = (15.0, 50.0), 1.25, 30.0
+#: A car drives backward when it moves this fast (uu/s) against its nose, on its wheels.
+REVERSE_SPEED = 300.0
+#: A car drifts while, the powerslide held, it moves this far off its nose at this speed
+#: (uu/s) or more, and has for this long. At full lock without the powerslide a car's path
+#: is at most 4 degrees off its nose at 1400 uu/s, and 15 as it pulls away from rest.
+DRIFT_DEGREES, DRIFT_SPEED, DRIFT_SECONDS = 25.0, 500.0, 0.2
 #: What a scenario's ``passes`` and ``fails`` may name.
 MARKS = ("goal", "conceded", "touch", "aerial_touch", "ball_landed", "landed", "gates",
-         "save", "wall_touch", "fast_aerial", "carry", "flick", "wavedash", "half_flip", "speed_flip")
+         "save", "wall_touch", "fast_aerial", "carry", "flick", "wavedash", "half_flip",
+         "speed_flip", "reverse", "supersonic", "drift", "double_jump", "dodge", "full_boost",
+         "demolition")
 #: The marks that take a ball.
 BALL_MARKS = frozenset({"goal", "conceded", "touch", "aerial_touch", "ball_landed", "save",
                         "wall_touch", "fast_aerial", "carry", "flick"})
@@ -116,8 +137,35 @@ THEN = "then"
 #: What ``after_time`` may be: fail at 0:00, play on until the ball touches the floor and fail
 #: then, or pass at 0:00.
 AFTER_TIME = ("fail", "until_ball_lands", "pass")
+#: The inputs a scenario's text can name in braces, and what each is called where nobody
+#: says what holds it: for a player, the play window puts in the key or the button.
+INPUT_NAMES: Mapping[str, str] = MappingProxyType({
+    "throttle": "the throttle", "reverse": "reverse", "steer": "the stick",
+    "pitch": "the stick", "forward": "the stick forward", "jump": "the jump button",
+    "boost": "the boost button",
+    "powerslide": "the powerslide button", "ball_cam": "the ball cam button",
+    "air_roll_left": "air roll left", "air_roll_right": "air roll right"})
 _NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
+_INPUT = re.compile(r"\{(\w*)\}")
 _ZERO: Vector = (0.0, 0.0, 0.0)
+
+
+def worded(text: str, names: Mapping[str, str] | None = None) -> str:
+    """``text`` with each input it names in braces, ``{boost}``, put in words: by ``names``,
+    and by :data:`INPUT_NAMES` for an input that ``names`` leaves out. The first letter of a
+    sentence that starts with one is a capital.
+
+    :raises ValueError: the text names in braces what is not an input.
+    """
+    def said(match: re.Match) -> str:
+        name = match.group(1)
+        if name not in INPUT_NAMES:
+            raise ValueError(f"{{{name}}} is not an input: {sorted(INPUT_NAMES)}")
+        word = (names or {}).get(name) or INPUT_NAMES[name]
+        before = text[:match.start()].rstrip()
+        return word[:1].upper() + word[1:] if not before or before[-1] in ".:!?\n" else word
+
+    return _INPUT.sub(said, text)
 
 
 def chain_of(entry: str) -> tuple[str, ...]:
@@ -261,6 +309,9 @@ class Scenario:
     :ivar name: what it is called in files and logs: lower-case words joined by hyphens.
     :ivar title: its name on screen.
     :ivar instructions: one line that tells the player what to do.
+    :ivar explanation: what a lesson has to say before the attempt starts, a paragraph a line;
+        "" for none. A scenario with one is a lesson: its instructions stay on screen while
+        it is played.
     :ivar cars: where each car that takes part starts; the player's (:data:`PLAYER`) always
         does. A car of the match that is left out is held out of play for the whole attempt.
     :ivar ball: where the ball starts, or None for a scenario without a ball.
@@ -285,6 +336,7 @@ class Scenario:
     ball: BallStart | None = field(default_factory=BallStart)
     title: str = ""
     instructions: str = ""
+    explanation: str = ""
     gates: tuple[Gate, ...] = ()
     passes: tuple[str, ...] = ()
     fails: tuple[str, ...] = ()
@@ -301,9 +353,14 @@ class Scenario:
             raise ValueError(f"scenario name {self.name!r}: lower-case letters and digits, in "
                              f"words joined by hyphens")
         what = f"scenario {self.name}"
-        for name in ("title", "instructions"):
+        for name in ("title", "instructions", "explanation"):
             if not isinstance(getattr(self, name), str):
                 raise ValueError(f"{what}: its {name} is text")
+        for name in ("instructions", "explanation"):
+            try:
+                worded(getattr(self, name))
+            except ValueError as error:
+                raise ValueError(f"{what}: its {name}: {error}") from None
         cars = dict(self.cars)
         if PLAYER not in cars or not all(isinstance(car, Car) and isinstance(start, CarStart)
                                          for car, start in cars.items()):

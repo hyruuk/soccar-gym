@@ -63,6 +63,17 @@ def test_a_bot_that_is_not_one_or_for_a_car_without_a_bot_is_refused():
     assert set(BOT_NAMES) == {"chaser", "beast"}
 
 
+def test_a_parked_car_is_a_bot_a_scenario_can_name_and_no_menu_offers():
+    from soccar_gym.bots import PARKED
+    assert PARKED == "parked" and PARKED not in BOT_NAMES
+    assert resolve("parked").record()["id"] == "parked" and resolve("parked").deterministic
+    simulation = _simulation({ORANGE: "parked"}, client_cars=(BLUE,), seed=1)
+    for _ in range(400):
+        simulation.step({BLUE: NO_CONTROLS})
+    assert simulation.returned_controls[ORANGE] == NO_CONTROLS
+    assert np.abs(simulation.snapshot().car(ORANGE).velocity).max() < 0.01
+
+
 def test_the_packet_names_the_players_in_the_matchs_order_with_rlbots_teams_and_phases():
     simulation = _simulation({ORANGE: "beast"}, client_cars=(BLUE,))
     view = _view(simulation)

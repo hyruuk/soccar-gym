@@ -412,7 +412,8 @@ class SoccarEnv(gymnasium.Env):
                 # step: 0.7 s that a match played at its own speed would stop for.
                 self._simulation.warm_up()
         self._snapshot = self._simulation.snapshot()
-        self._view.start(self._snapshot)
+        # An example's frames name what its driver holds.
+        self._view.start(self._snapshot, example=self._demo is not None)
         return self._observation(), self._info()
 
     def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
@@ -484,6 +485,14 @@ class SoccarEnv(gymnasium.Env):
         if not self._is_reset:
             raise ValueError("call reset before render")
         return self._view.frame()
+
+    def name_inputs(self, names: Mapping[str, str]) -> None:
+        """Say what holds each input for the player who watches the frames, ``{"boost": "X",
+        "steer": "the left stick"}``: a scenario's text that names an input in braces,
+        "Hold {boost}", then shows it by that, and by
+        :data:`~soccar_gym.scenarios.model.INPUT_NAMES` for an input left out. The play
+        window says so from its bindings."""
+        self._view.name_inputs(names)
 
     def sample(self) -> dict[str, Any]:
         """The state to log for analysis, after the latest ``reset`` or ``step``: each of

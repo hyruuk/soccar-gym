@@ -57,12 +57,13 @@ class Pilot:
         ``"block"`` (wait where the ball's path crosses a line a little ahead of the car).
     :param jumps: how many jumps a low target gets: 1 or 2.
     :param cruise: the speed it flies at, uu/s.
+    :param boost: whether it boosts on the floor, when it is lined up.
     """
 
     def __init__(self, aim: str = "target", jumps: int = 1, cruise: float = 1100.0,
-                 fly_within: float = 2400.0) -> None:
+                 fly_within: float = 2400.0, boost: bool = True) -> None:
         self._aim, self._jumps, self._cruise = aim, jumps, cruise
-        self._fly_within = fly_within
+        self._fly_within, self._boost = fly_within, boost
         self._air_ticks: int | None = None
         self._arrive_in: float | None = None
         self._block_y: float | None = None
@@ -120,8 +121,8 @@ class Pilot:
                 due = flat / max(self._arrive_in, 1 / 60) if flat > 120 else 0.0
                 throttle = 1.0 if speed < due else -1.0 if speed > due + 250 else 0.0
                 return Controls(throttle=throttle, steer=steer if flat > 120 else 0.0,
-                                boost=lined_up and speed < due - 400)
-            return Controls(throttle=1.0, steer=steer, boost=lined_up,
+                                boost=self._boost and lined_up and speed < due - 400)
+            return Controls(throttle=1.0, steer=steer, boost=self._boost and lined_up,
                             handbrake=abs(steer) == 1.0 and flat < 900)
         if self._air_ticks is None:
             return Controls(throttle=1.0, steer=steer)
@@ -346,6 +347,90 @@ class DriveAtBall(Script):
     def at(self, step, snapshot):
         steer, _ = _steer_at(snapshot.car(PLAYER), snapshot.ball.position)
         return Controls(throttle=1.0 if abs(steer) < 1.0 else 0.3, steer=steer)
+
+
+class Straight(Script):
+    """Holds the throttle at ``throttle``, backward below zero, and the boost if ``boost``,
+    and leaves the stick alone: a car that drives off as it stands."""
+
+    def __init__(self, throttle: float = 1.0, boost: bool = False) -> None:
+        super().__init__()
+        self._throttle, self._boost = throttle, boost
+
+    def at(self, step, snapshot):
+        return Controls(throttle=self._throttle, boost=self._boost)
+
+
+class DriftTurn(Script):
+    """Turns at the next gate at full throttle, the powerslide held for as long as the gate is
+    more than ``slide_past`` degrees off its nose; with ``slide`` False it never holds it."""
+
+    def __init__(self, slide_past: float = 25.0, slide: bool = True) -> None:
+        super().__init__()
+        self._past, self._slide = math.radians(slide_past), slide
+
+    def at(self, step, snapshot):
+        car, gate = snapshot.car(PLAYER), snapshot.scenario.next_gate
+        if gate is None:
+            return Controls(throttle=1.0)
+        offset = np.asarray(gate.position, float) - np.asarray(car.position, float)
+        off_nose = math.atan2(offset @ car.right, offset @ car.forward)
+        return Controls(throttle=1.0, steer=_clamp(3.0 * off_nose),
+                        handbrake=self._slide and abs(off_nose) > self._past)
+
+
+class Hop(Script):
+    """Drives at the next gate and jumps ``within`` uu of it, the button held; with ``jumps``
+    2 it lets go and presses again in the air, the stick left alone."""
+
+    def __init__(self, within: float = 700.0, jumps: int = 1) -> None:
+        super().__init__()
+        self._within, self._jumps, self._jumped_at = within, jumps, None
+
+    def at(self, step, snapshot):
+        car, gate = snapshot.car(PLAYER), snapshot.scenario.next_gate
+        if gate is None:
+            return Controls(throttle=1.0)
+        steer, distance = _steer_at(car, gate.position)
+        if self._jumped_at is None:
+            if distance > self._within:
+                return Controls(throttle=1.0, steer=steer)
+            self._jumped_at = step
+        since = step - self._jumped_at
+        return Controls(throttle=1.0, jump=since < 12 or (self._jumps == 2 and 16 <= since < 22))
+
+
+class FrontFlip(Script):
+    """Drives off, jumps, lets the button go and jumps again with the stick pushed forward:
+    a dodge, which flips the car. With ``stick`` False the stick is left alone: a double
+    jump."""
+
+    def __init__(self, stick: bool = True) -> None:
+        super().__init__()
+        self._stick = stick
+
+    def at(self, step, snapshot):
+        if 20 <= step < 24:
+            return Controls(throttle=1.0, jump=True)
+        if step in (27, 28):
+            return Controls(throttle=1.0, jump=True, pitch=-1.0 if self._stick else 0.0)
+        return Controls(throttle=1.0)
+
+
+class Upright(Script):
+    """In the air, rolls and tilts the car until its wheels are under it, and holds it
+    there."""
+
+    def at(self, step, snapshot):
+        car = snapshot.car(PLAYER)
+        if car.is_on_ground:
+            return Controls()
+        spin = np.asarray(car.angular_velocity, float)
+        # Rolling right lowers the right side; upside down, any way round will do.
+        lean = float(car.right[2]) if car.up[2] > 0 else math.copysign(1.0, car.right[2] or 1.0)
+        return Controls(roll=_clamp(3.0 * lean - 0.5 * float(spin @ car.forward)),
+                        pitch=_clamp(-3.0 * float(car.forward[2])
+                                     + 0.5 * float(spin @ car.right)))
 
 
 class DodgeShot(Script):
@@ -602,6 +687,8 @@ class BotAtTheWheel:
 #: The drivers a scenario's ``demo`` can name.
 DRIVERS: Mapping[str, type] = {
     "pilot": Pilot, "drive_at_ball": DriveAtBall, "dodge_shot": DodgeShot,
+    "straight": Straight, "drift_turn": DriftTurn, "hop": Hop, "front_flip": FrontFlip,
+    "upright": Upright,
     "half_flip": HalfFlip, "wavedash": Wavedash, "aerial": Aerial, "carry": Carry,
     "speed_flip": SpeedFlip, "aerial_shot": AerialShot, "recorded": Recorded,
 }

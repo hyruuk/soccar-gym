@@ -3,14 +3,22 @@ nothing, and a loop that plays an attempt to its end."""
 
 from soccar_gym.controls import Controls
 from soccar_gym.scenarios import PLAYER
-from soccar_gym.scenarios.demos import (Aerial, Carry, DodgeShot, DriveAtBall,  # noqa: F401
-                                        HalfFlip, Pilot, Script, SpeedFlip, Wavedash,
-                                        analog_action)
+from soccar_gym.scenarios.demos import (Aerial, Carry, DodgeShot, DriftTurn,  # noqa: F401
+                                        DriveAtBall, FrontFlip, HalfFlip, Hop, Pilot, Script,
+                                        SpeedFlip, Straight, Upright, Wavedash, analog_action)
 
 
 class Idle(Script):
     def at(self, step, snapshot):
         return Controls()
+
+
+class JumpOffTheRoof(Script):
+    """Lets the car fall as it is, and presses jump again and again once it is down: on its
+    roof, that turns it over."""
+
+    def at(self, step, snapshot):
+        return Controls(jump=step > 100 and step % 20 < 10)
 
 
 def fly(simulation, driver, steps: int = 3000):

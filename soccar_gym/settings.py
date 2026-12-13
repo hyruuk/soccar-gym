@@ -99,7 +99,8 @@ BUTTON_LABELS = {
     Button.AIR_ROLL_LEFT: "Air roll left",
     Button.AIR_ROLL_RIGHT: "Air roll right",
 }
-#: Rocket League's PC defaults, and its controller defaults for the buttons a controller has.
+#: Rocket League's PC defaults, and its controller defaults for the buttons a controller has,
+#: but for two: boost is on X and powerslide on B, the other way round from Rocket League's.
 DEFAULT_BINDINGS: Mapping[Button, tuple[str, ...]] = {
     Button.THROTTLE: ("key:w",),
     Button.REVERSE: ("key:s",),
@@ -108,8 +109,8 @@ DEFAULT_BINDINGS: Mapping[Button, tuple[str, ...]] = {
     Button.STICK_UP: ("key:w",),
     Button.STICK_DOWN: ("key:s",),
     Button.JUMP: ("mouse:right", "pad:a"),
-    Button.BOOST: ("mouse:left", "pad:b"),
-    Button.POWERSLIDE: ("key:left shift", "pad:x"),
+    Button.BOOST: ("mouse:left", "pad:x"),
+    Button.POWERSLIDE: ("key:left shift", "pad:b"),
     Button.BALL_CAM: ("key:space", "pad:y"),
     Button.AIR_ROLL_LEFT: ("key:q",),
     Button.AIR_ROLL_RIGHT: ("key:e",),
@@ -153,6 +154,45 @@ def binding_label(binding: str) -> str:
                          "rightstick": "R3", "dpup": "D-pad up", "dpdown": "D-pad down",
                          "dpleft": "D-pad left", "dpright": "D-pad right"}.get(name, name.upper())
     return name.title() if len(name) > 1 else name.upper()
+
+
+def _in_words(binding: str) -> str:
+    """A binding as a sentence names it: ``W``, ``Left Shift``, ``the left mouse button``,
+    ``A``, ``LB``."""
+    kind, _, name = binding.partition(":")
+    if kind == "mouse":
+        return f"the {name} mouse button"
+    return binding_label(binding).removeprefix("Pad ")
+
+
+def input_names(bindings: Bindings, on_controller: bool) -> dict[str, str]:
+    """What holds each input that a scenario's text can name in braces
+    (:data:`~soccar_gym.scenarios.model.INPUT_NAMES`), for a player on a controller or on the
+    keyboard and mouse: ``{"boost": "X", "steer": "the left stick"}``, or ``{"boost": "the
+    left mouse button", "steer": "A and D"}``. A button with no binding on the player's device
+    is named by its binding on the other; one with none at all, as not bound."""
+    devices = ("controller", "keyboard") if on_controller else ("keyboard", "controller")
+
+    def held(button: Button) -> str:
+        binding = bindings.on(button, devices[0]) or bindings.on(button, devices[1])
+        return "a button of your choice (none is bound)" if binding is None \
+            else _in_words(binding)
+
+    def both(first: Button, second: Button) -> str:
+        return held(first) if held(first) == held(second) \
+            else f"{held(first)} and {held(second)}"
+
+    names = {button.name.lower(): held(button)
+             for button in (Button.JUMP, Button.BOOST, Button.POWERSLIDE, Button.BALL_CAM,
+                            Button.AIR_ROLL_LEFT, Button.AIR_ROLL_RIGHT)}
+    if on_controller:
+        # The triggers and the left stick drive, whatever else is bound.
+        return {**names, "throttle": "the right trigger", "reverse": "the left trigger",
+                "steer": "the left stick", "pitch": "the left stick",
+                "forward": "the left stick forward"}
+    return {**names, "throttle": held(Button.THROTTLE), "reverse": held(Button.REVERSE),
+            "steer": both(Button.STICK_LEFT, Button.STICK_RIGHT),
+            "pitch": both(Button.STICK_UP, Button.STICK_DOWN), "forward": held(Button.STICK_UP)}
 
 
 def key_code(name: str) -> int:

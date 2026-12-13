@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 
 from ..match import Car, CarBody, Team
-from . import BOT_NAMES, DEFAULT_BOT, Driver, make_driver, store
+from . import BOT_NAMES, DEFAULT_BOT, PARKED, Driver, make_driver, store
 from .rlbot_launch import BotFailure, BotPrograms, HostedBot
 
 #: The kinds of bots a spec can name; a spec that names none is of the first.
@@ -116,7 +116,7 @@ def resolve(spec: str | BotDescription) -> BotDescription:
     this_version = importlib.metadata.version("soccar-gym")
     if bot_id == KILOBYTE and version in ("", this_version):
         return _kilobyte(spec, this_version, options)
-    if bot_id not in BOT_NAMES:
+    if bot_id not in (*BOT_NAMES, PARKED):
         raise ValueError(
             f"bot {spec!r} is not one of {[*BOT_NAMES, KILOBYTE]}, nor rlbot:<agent id>, a bot of "
             f"RLBot's pack (soccar-bots fetch puts the pack on this computer and soccar-bots "

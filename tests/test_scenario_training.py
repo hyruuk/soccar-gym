@@ -46,7 +46,7 @@ def test_training_lists_the_packs_and_a_pack_its_scenarios():
     menu = make_menu()
     choose(menu, "Training")
     assert [(row.label, row.value) for row in menu.view().rows] == [
-        ("Basics", "0/10 passed"), ("Mechanics", "0/10 passed"),
+        ("Tutorial", "0/17 passed"), ("Basics", "0/10 passed"), ("Mechanics", "0/10 passed"),
         ("Aerial shots", "0/8 passed"), ("Free play", ""),
         ("Back", "")]
     choose(menu, "Basics")
@@ -55,6 +55,27 @@ def test_training_lists_the_packs_and_a_pack_its_scenarios():
     assert labels[5] == "Or start at one of them:"
     assert labels[6:] == [scenario.title for scenario in PACK.scenarios] + ["Back"]
     assert menu.view().subtitle == PACK.description
+
+
+def test_the_tutorial_comes_first_and_holds_its_two_sequences():
+    progress = Progress(None)
+    progress.add("tutorial-controls", Attempt("drive", "passed", 2.9, "gates"))
+    progress.add("tutorial-rules", Attempt("score", "failed", 10.0, "time"))
+    menu = make_menu(progress)
+    choose(menu, "Training")
+    assert value(menu, "Tutorial") == "1/17 passed"
+    choose(menu, "Tutorial")
+    assert menu.view().title == "TUTORIAL"
+    assert [(row.label, row.value) for row in menu.view().rows] == [
+        ("Controls", "1/10 passed"), ("The rules of the game", "0/7 passed"), ("Back", "")]
+    choose(menu, "The rules of the game")
+    labels = [row.label for row in menu.view().rows]
+    assert labels[5:] == ["Or start at one of them:", "Score", "Defend", "Kickoff", "The walls",
+                          "Boost pads", "Demolition", "The clock", "Back"]
+    request = choose(menu, "Play them all")
+    assert (request.kind, request.scenario, request.team_size) == ("scenarios",
+                                                                   "tutorial-rules", 1)
+    assert choose(menu, "Demolition").program.scenarios == ("demolition", "overtime")
 
 
 def test_playing_a_pack_asks_for_its_scenarios_with_the_program_chosen():
@@ -92,7 +113,7 @@ def test_a_pack_of_the_players_is_played_from_its_file_and_a_broken_one_says_why
     choose(menu, "Training")
     rows = menu.view().rows
     assert [row.label for row in rows if row.selectable] == [
-        "Basics", "Mechanics", "Aerial shots", "Free play", "Mine", "Back"]
+        "Tutorial", "Basics", "Mechanics", "Aerial shots", "Free play", "Mine", "Back"]
     broken, = [row for row in rows if not row.selectable]
     assert broken.label == "broken.toml: scenario number 1: it has no name"
     choose(menu, "Mine")
@@ -115,7 +136,7 @@ def test_a_collection_is_a_screen_of_its_own_whose_packs_are_picked_by_tag():
     progress.add("c", Attempt("shot-01", "passed", 2.5, "goal"))
     menu = make_menu(progress)
     choose(menu, "Training")
-    assert [(row.label, row.value) for row in menu.view().rows][4:] == [
+    assert [(row.label, row.value) for row in menu.view().rows][5:] == [
         ("Two", "0/2 passed"), ("Community packs", "4 packs"), ("Back", "")]
     # In a pack of which only some scenarios have an example, a row says so.
     choose(menu, "Two")
@@ -217,7 +238,11 @@ def test_training_flags_that_make_no_run_stop_the_window_before_it_opens(argv, p
 def test_list_scenarios_prints_every_pack_and_scenario(capsys):
     main(["--list-scenarios"])
     printed = capsys.readouterr().out
-    assert printed.startswith("basics: Basics. ")
+    assert printed.startswith("tutorial-controls: Controls. Tutorial, part 1")
+    # An input a lesson names in braces is printed by its own name.
+    assert "  tutorial-controls/boost: Hold the boost button until the car is supersonic\n" \
+        in printed
+    assert printed.index("tutorial-rules: ") < printed.index("basics: Basics. ")
     assert "  basics/save: Keep the ball out of your goal\n" in printed
     assert "free-play/free-play" in printed
 

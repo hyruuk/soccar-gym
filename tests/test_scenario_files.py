@@ -19,6 +19,9 @@ description = "For the tests."
 name = "first"
 title = "First"
 instructions = "Score"
+explanation = '''
+Hold {boost}.
+The ball is in the air.'''
 passes = ["goal"]
 fails = ["ball_landed"]
 time_limit = 6
@@ -77,6 +80,8 @@ def test_a_pack_file_reads_into_its_scenarios(pack_file):
     assert pack.sha256 == hashlib.sha256(pack_file.read_bytes()).hexdigest()
     first, second = pack.scenarios
     assert (first.name, first.title, first.instructions) == ("first", "First", "Score")
+    assert first.explanation == "Hold {boost}.\nThe ball is in the air."
+    assert second.explanation == ""
     assert (first.passes, first.fails) == (("goal",), ("ball_landed",))
     assert (first.time_limit, first.after_time) == (6, "until_ball_lands")
     assert (first.boost, first.unlimited_boost, first.pads) == (40, False, True)
@@ -150,6 +155,9 @@ def test_a_reference_to_nothing_is_refused(reference, problem):
     ('title = "First"', 'title = "First"\ndifficulty = 3', r"has no \['difficulty'\]"),
     ("radius = 200", "radius = -1", "scenario second: .*radius"),
     ("time_limit = 6", "time_limit = true", "time_limit: seconds, or false"),
+    ("Hold {boost}.", "Hold {nitro}.",
+     r"scenario first: its explanation: \{nitro\} is not an input"),
+    ('instructions = "Score"', 'instructions = "Press {fire}"', "scenario first: its instructions"),
     ("time_limit = 6", 'time_limit = 6\ndemo = { driver = "magic" }',
      "scenario first: demo: driver 'magic' is not one of"),
     ("time_limit = 6", 'time_limit = 6\ndemo = { driver = "pilot", wings = 2 }',

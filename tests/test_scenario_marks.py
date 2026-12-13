@@ -5,10 +5,12 @@ what looks like it. A scenario of the pack shows the mark in play
 import math
 
 import pytest
-from scripted import Carry, DriveAtBall, Idle, Script, SpeedFlip
+from scripted import (Carry, DriftTurn, DriveAtBall, FrontFlip, Idle, Pilot, Script, SpeedFlip,
+                      Straight)
 
 from soccar_gym.controls import Controls
-from soccar_gym.scenarios import MARKS, PLAYER, BallStart, CarStart, Scenario
+from soccar_gym.match import Car, Team
+from soccar_gym.scenarios import MARKS, PLAYER, BallStart, CarStart, Gate, Scenario
 from soccar_gym.scenarios.attempt import attempt_simulation
 
 FACING_ORANGE = math.pi / 2
@@ -103,4 +105,84 @@ def test_marks_that_take_a_ball_are_refused_without_one():
         with pytest.raises(ValueError, match="counts on the ball and has none"):
             Scenario("none", {PLAYER: CarStart((0, 0, 17))}, None, passes=(mark,))
     for mark in ("wavedash", "half_flip", "speed_flip"):
+        Scenario("none", {PLAYER: CarStart((0, 0, 17))}, None, passes=(mark,))
+
+
+def on_the_floor(**more):
+    """A car alone on the floor, facing orange's goal, for ``more``."""
+    car = more.pop("car", {})
+    return Scenario("floor", {PLAYER: CarStart((0, -3000, 17), FACING_ORANGE, **car), **more.pop(
+        "others", {})}, None, time_limit=None, **more)
+
+
+def test_driving_backward_is_marked_once_it_is_fast_enough_and_driving_forward_never():
+    backward = marks_of(on_the_floor(), Straight(throttle=-1.0), steps=90)
+    assert 10 <= backward["reverse"] <= 20                      # 300 uu/s, soon after it set off
+    assert "reverse" not in marks_of(on_the_floor(), Straight(), steps=90)
+    # A car that flies backward does not drive backward.
+    thrown = Scenario("thrown", {PLAYER: CarStart((0, -3000, 400), FACING_ORANGE,
+                                                  velocity=(0, -900, 0))}, None, time_limit=None)
+    assert "reverse" not in marks_of(thrown, Idle(), steps=20)
+
+
+def test_supersonic_takes_the_boost():
+    assert marks_of(on_the_floor(), Straight(boost=True), steps=200)["supersonic"] == 95
+    assert "supersonic" not in marks_of(on_the_floor(), Straight(), steps=300)
+    # A front flip adds its burst to the engine's top speed, and still falls short.
+    assert "supersonic" not in marks_of(on_the_floor(car={"velocity": (0, 1400, 0)}),
+                                        FrontFlip(), steps=200)
+
+
+def test_a_drift_is_a_slide_with_the_powerslide_held():
+    behind = (Gate((700, -4700, 150), 350.0),)
+    rolling = on_the_floor(car={"velocity": (0, 1200, 0)}, gates=behind)
+    assert "drift" in marks_of(rolling, DriftTurn(), steps=120)
+    assert "drift" not in marks_of(rolling, DriftTurn(slide=False), steps=240)
+
+    class HeldStraight(Script):                                 # the button alone: no slide
+        def at(self, step, snapshot):
+            return Controls(throttle=1.0, handbrake=True)
+
+    assert "drift" not in marks_of(rolling, HeldStraight(), steps=120)
+
+
+def test_a_second_jump_is_a_double_jump_or_a_dodge_by_the_stick():
+    flipped = marks_of(on_the_floor(), FrontFlip(), steps=120)
+    assert "dodge" in flipped and "double_jump" not in flipped
+    assert flipped["landed"] > flipped["dodge"]
+    jumped = marks_of(on_the_floor(), FrontFlip(stick=False), steps=160)
+    assert "double_jump" in jumped and "dodge" not in jumped
+
+    class OneJump(Script):
+        def at(self, step, snapshot):
+            return Controls(jump=step < 12)
+
+    once = marks_of(on_the_floor(), OneJump(), steps=160)
+    assert "landed" in once and not {"dodge", "double_jump"} & set(once)
+
+
+def test_a_boost_is_full_once_it_comes_to_100_from_less():
+    # Over the big pad on the halfway line, from an empty tank.
+    to_the_pad = on_the_floor(boost=0.0, unlimited_boost=False, pads=True,
+                              car={}, gates=(Gate((3584, 0, 110), 260.0),))
+    assert "full_boost" in marks_of(to_the_pad, Pilot(boost=False), steps=600)
+    # A tank that starts full never comes to full; nor does one that no pad fills.
+    assert "full_boost" not in marks_of(on_the_floor(boost=100.0, pads=True), Straight(),
+                                        steps=120)
+    assert "full_boost" not in marks_of(on_the_floor(boost=40.0, unlimited_boost=False),
+                                        Straight(), steps=120)
+
+
+def test_a_demolition_takes_a_supersonic_hit_and_a_bump_is_none():
+    parked = {Car(Team.ORANGE, 1): CarStart((0, 500, 17), 0.0, bot="parked")}
+    at_speed = marks_of(on_the_floor(others=parked), Straight(boost=True), steps=300)
+    assert at_speed["demolition"] > at_speed["supersonic"]
+    bumped = marks_of(on_the_floor(others=parked), Straight(), steps=300)
+    assert "demolition" not in bumped
+
+
+def test_the_driving_marks_need_no_ball():
+    for mark in ("reverse", "supersonic", "drift", "double_jump", "dodge", "full_boost",
+                 "demolition"):
+        assert mark in MARKS
         Scenario("none", {PLAYER: CarStart((0, 0, 17))}, None, passes=(mark,))

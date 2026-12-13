@@ -39,7 +39,7 @@ It runs on a Mac with Apple silicon (M1 or later, macOS 14 or later), on 64-bit 
 
 ### Controls
 
-The keyboard and mouse follow Rocket League's PC defaults, each key a full press. An Xbox-style controller (Xbox, PlayStation, Switch Pro) works too, plugged in before or during the match: its triggers and stick count as far as they are pushed, as in Rocket League (`--input digital` makes them all or nothing, as a scanner's controller may be).
+The keyboard and mouse follow Rocket League's PC defaults, each key a full press. An Xbox-style controller (Xbox, PlayStation, Switch Pro) works too, plugged in before or during the match, with Rocket League's default buttons except that boost is on X and powerslide on B: its triggers and stick count as far as they are pushed, as in Rocket League (`--input digital` makes them all or nothing, as a scanner's controller may be).
 
 | Action | Keyboard and mouse | Controller |
 |---|---|---|
@@ -47,8 +47,8 @@ The keyboard and mouse follow Rocket League's PC defaults, each key a full press
 | Steer | A / D | left stick |
 | Tilt the nose down / up, in the air | W / S | left stick |
 | Jump (again in the air to flip) | right mouse button | A |
-| Boost | left mouse button | B |
-| Powerslide, and air roll with the stick | left Shift | X |
+| Boost | left mouse button | X |
+| Powerslide (drift), and air roll with the stick | left Shift | B |
 | Ball cam on or off | Space | Y |
 | Air roll left / right | Q / E | |
 
@@ -84,7 +84,7 @@ uvx --refresh --from https://github.com/hyruuk/soccar-gym/archive/main.zip socca
 
 ## Training: scenarios
 
-A scenario is one situation with a goal: the ball before an open goal, three rings to fly through, a ball hanging in the air to touch, a shot to keep out. Training in the start menu lists the packs of scenarios and what you have passed; `--scenario basics` at the end of the command goes straight in. Three packs come with it: `basics`; `mechanics`, which teaches what guides to playing well teach next, in their order: the power shot, the wall, the half-flip, the fast aerial, the wavedash, carrying and catching the ball, the flick, the speed flip; and `aerial-shots`, whose scenarios are passed only by a goal that comes off a touch in the air, on still balls and then on moving ones. An attempt starts on your first input; a moment after it ends, the next scenario starts after a pass and the same one again after a fail. R starts the attempt over, N and P step to the next and the previous scenario, and "Show example" in the pause menu (or H) plays the scenario with a scripted driver at the wheel, to show how it is done.
+A scenario is one situation with a goal: the ball before an open goal, three rings to fly through, a ball hanging in the air to touch, a shot to keep out. Training in the start menu lists the packs of scenarios and what you have passed; `--scenario basics` at the end of the command goes straight in. Training starts with a tutorial for who has never played: "Controls" is 10 lessons (drive, steer, reverse, boost, drift, jump, double jump, flip, turning the car in the air, ball cam) and "The rules of the game" 7 (score, defend, the kickoff, the walls, boost pads, demolitions, the clock and overtime). Each lesson explains what it is about in words that name your own keys or buttons, asks for the one thing it teaches (the drift lesson is not passed by a turn without a slide), and has an example that shows what is held and when. Three packs come after it: `basics`; `mechanics`, which teaches what guides to playing well teach next, in their order: the power shot, the wall, the half-flip, the fast aerial, the wavedash, carrying and catching the ball, the flick, the speed flip; and `aerial-shots`, whose scenarios are passed only by a goal that comes off a touch in the air, on still balls and then on moving ones. An attempt starts on your first input; a moment after it ends, the next scenario starts after a pass and the same one again after a fail. R starts the attempt over, N and P step to the next and the previous scenario, and "Show example" in the pause menu (or H) plays the scenario with a scripted driver at the wheel, to show how it is done.
 
 `soccar-scenarios fetch` adds 295 of the community's training packs for Rocket League (5,416 shots, saves and aerials, as [rlgym-tools](https://github.com/RLGym/rlgym-tools) holds them decoded) to Training, on a screen of their own; they are their authors' work, do not come with soccar-gym, and are not curated: nothing checks that a shot can be scored. They come without examples: a pack does not say how a shot is meant to be scored.
 

@@ -1,0 +1,237 @@
+# The tutorial's first sequence: the car's controls, one a lesson, in the order they build on
+# each other. Each lesson's rule asks for the control it teaches, not only for where the car
+# ends up. Lengths in uu, speeds in uu/s, angles in degrees; yaw 90 faces orange's goal (+y).
+# {throttle}, {boost} and the like are shown as the key or the button that holds that input.
+
+[pack]
+title = "Controls"
+description = "Tutorial, part 1: drive, steer, reverse, boost, drift, jump, flip, air control, ball cam."
+
+[[scenario]]
+name = "drive"
+title = "Drive"
+instructions = "Hold {throttle} and drive through the ring"
+explanation = """
+Hold {throttle} to drive forward. Let it go and the car rolls to a stop.
+A lesson starts at your first input and can be tried as often as it takes. The line at the bottom of the screen names the keys that start it over or show an example of it."""
+demo = { driver = "pilot", boost = false }
+passes = ["gates"]
+time_limit = 8
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, -3000, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, 0, 150]
+radius = 350
+
+
+[[scenario]]
+name = "steer"
+title = "Steer"
+instructions = "Steer with {steer} through the three rings"
+explanation = """
+Steer with {steer}. The car turns tighter when it is slow: lift off {throttle} before a sharp turn.
+The next ring to pass is the bright one."""
+demo = { driver = "pilot", boost = false }
+passes = ["gates"]
+time_limit = 12
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, -3200, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [900, -1400, 150]
+radius = 350
+
+[[scenario.gates]]
+position = [-900, 400, 150]
+radius = 350
+
+[[scenario.gates]]
+position = [900, 2200, 150]
+radius = 350
+
+
+[[scenario]]
+name = "reverse"
+title = "Brake and reverse"
+instructions = "Hold {reverse} and back through the ring behind you"
+explanation = """
+{reverse} brakes. Held on, it drives the car backward, slower than it goes forward.
+The ring is behind the car: back through it. Turning round and driving through it does not count."""
+demo = { driver = "straight", throttle = -1.0 }
+passes = ["reverse then gates"]
+fails = ["gates"]
+time_limit = 8
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, -1300, 150]
+radius = 350
+
+
+[[scenario]]
+name = "boost"
+title = "Boost"
+instructions = "Hold {boost} until the car is supersonic"
+explanation = """
+Hold {boost} with {throttle}: the car goes well past the speed its engine alone gives it.
+At top speed it is supersonic and its wheels trail two streaks. A supersonic car hits the ball hardest, and demolishes an opponent it runs into.
+Boost is used up as you hold it: the meter at the bottom right shows what is left. In this lesson it does not run out."""
+demo = { driver = "straight", boost = true }
+passes = ["supersonic"]
+time_limit = 6
+ball = false
+
+[scenario.cars.blue1]
+position = [0, -4500, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "drift"
+title = "Drift"
+instructions = "Turn round with {powerslide} held, through the ring"
+explanation = """
+Hold {powerslide} in a turn and the rear wheels let go: the car slides, and its nose comes round sooner and in less than half the room that steering alone takes. It costs speed: the car slides on the way it was going until the wheels grip again.
+The car starts at speed, and the ring is behind it. Steer, hold {powerslide} until the nose points near the ring, let go and drive through. A turn without a slide does not count."""
+demo = { driver = "drift_turn", slide_past = 60.0 }
+passes = ["drift then gates"]
+fails = ["gates"]
+time_limit = 8
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, -500, 17]
+yaw = 90
+speed = 1200
+
+[[scenario.gates]]
+position = [700, -2200, 150]
+radius = 350
+
+
+[[scenario]]
+name = "jump"
+title = "Jump"
+instructions = "Press {jump} to jump through the ring"
+explanation = """
+{jump} jumps. A tap is a hop; held for a moment, the jump goes higher.
+Drive at the ring and jump a little before you reach it."""
+demo = { driver = "hop" }
+passes = ["gates"]
+time_limit = 8
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, 1500, 200]
+radius = 130
+
+
+[[scenario]]
+name = "double-jump"
+title = "Double jump"
+instructions = "Jump, then press {jump} again in the air"
+explanation = """
+In the air, a second press of {jump} with the stick let go jumps again, about twice as high in all. The second jump is there for a little over a second after the first.
+This ring is too high for one jump."""
+demo = { driver = "hop", within = 900.0, jumps = 2 }
+passes = ["gates"]
+time_limit = 8
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [0, 1500, 400]
+radius = 130
+
+
+[[scenario]]
+name = "flip"
+title = "Flip"
+instructions = "Jump, then hold {forward} and press {jump} again"
+explanation = """
+A second press of {jump} with the stick pushed is a flip, also called a dodge: the car throws itself the way the stick points, forward, backward or sideways.
+A flip forward is a burst of speed that costs no boost, and a car that flips into the ball hits it much harder than one that drives into it.
+Jump, hold {forward}, press {jump} again, and land on your wheels."""
+demo = { driver = "front_flip" }
+passes = ["dodge then landed"]
+time_limit = 8
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, -2000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "air-control"
+title = "In the air"
+instructions = "Hold {powerslide} and roll the car onto its wheels"
+explanation = """
+In the air the car turns about itself: tilt the nose down and up with {pitch}, swing it left and right with {steer}. With {powerslide} held, left and right roll the car instead.
+A car that lands on its wheels drives on at once; one that lands on its roof has lost a second.
+The car starts high up and upside down. Roll it over before it lands."""
+demo = { driver = "upright" }
+passes = ["landed"]
+time_limit = 2.9
+ball = false
+boost = 0
+unlimited_boost = false
+
+[scenario.cars.blue1]
+position = [0, -1000, 1800]
+yaw = 90
+roll = 165
+
+
+[[scenario]]
+name = "ball-cam"
+title = "Ball cam"
+instructions = "Press {ball_cam} to find the ball, and touch it"
+explanation = """
+{ball_cam} switches the camera. On ball cam it keeps the ball in view, wherever the car points: that is how a match is mostly played. On car cam it looks where the car points, which helps to line the car up on something else.
+This lesson starts on car cam, and the ball is behind you. Switch to ball cam, turn round and touch the ball."""
+demo = { driver = "pilot", boost = false }
+passes = ["touch"]
+time_limit = 12
+ball_cam = false
+boost = 0
+unlimited_boost = false
+
+[scenario.ball]
+position = [-1400, -2400, 93.15]
+
+[scenario.cars.blue1]
+position = [0, 0, 17]
+yaw = 90

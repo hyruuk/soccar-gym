@@ -1,6 +1,7 @@
 """What an attempt at a scenario shows: its on-screen display, its gates, and no ball without
 one."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -11,11 +12,15 @@ from soccar_gym.arena_geometry import (HOMEMADE_ARENA_FOLDER, collision_mesh_fil
 from soccar_gym.camera import CameraSettings
 from soccar_gym.controls import NO_CONTROLS, Controls
 from soccar_gym.engine import SoccarArena
-from soccar_gym.hud import FAILED, PASSED, HudPainter, hud_for, scenario_hud_for
+from soccar_gym.env import SoccarEnv
+from soccar_gym.hud import (FAILED, PASSED, HudPainter, held_inputs, hud_for, input_words,
+                            scenario_hud_for)
 from soccar_gym.match import Match
 from soccar_gym.renderer import GATE, Camera, GateRing, Renderer, Scene
 from soccar_gym.scenarios import PLAYER, BallStart, CarStart, Gate, Scenario
 from soccar_gym.scenarios.attempt import attempt_simulation
+from soccar_gym.scenarios.model import INPUT_NAMES, worded
+from soccar_gym.settings import Bindings, input_names
 from soccar_gym.view import SoccarView
 
 WIDTH, HEIGHT = 640, 360
@@ -67,6 +72,101 @@ def test_an_attempt_that_is_over_says_passed_or_failed_and_why():
     assert (failed.banner, failed.banner_color, failed.caption) == ("FAILED", FAILED,
                                                                      "Out of time")
     assert failed.clock == "0:00"
+
+
+LESSON = Scenario("boost", ball=None, cars=CAR, title="Boost",
+                  instructions="Hold {boost} until the car is supersonic",
+                  explanation="Hold {boost} with {throttle}.\n\n{steer} is not needed here.",
+                  passes=("supersonic",), time_limit=6.0)
+ON_A_CONTROLLER = input_names(Bindings(), on_controller=True)
+
+
+def test_a_lesson_shows_its_explanation_until_it_starts_and_its_instructions_as_it_is_played():
+    simulation = attempt_simulation(LESSON, start="input")
+    status, match = simulation.snapshot().scenario, simulation.snapshot().match
+    waiting = scenario_hud_for(status, match, 100.0, ON_A_CONTROLLER)
+    assert (waiting.banner, waiting.caption) == ("Boost", "Hold X until the car is supersonic")
+    assert waiting.text == ("Hold X with the right trigger.", "The left stick is not needed here.")
+    assert waiting.hint == ""
+    # Nobody said what holds what: the inputs by their own names.
+    assert scenario_hud_for(status, match, 100.0).text[0] == \
+        "Hold the boost button with the throttle."
+    simulation.step({PLAYER: Controls(throttle=1.0)})
+    playing = simulation.snapshot()
+    played = scenario_hud_for(playing.scenario, playing.match, 100.0, ON_A_CONTROLLER)
+    assert (played.text, played.hint) == ((), "Hold X until the car is supersonic")
+    # A scenario that is no lesson keeps the screen clear while it is played.
+    assert hud_after(OPEN_GOAL, NO_CONTROLS, 30).hint == ""
+
+
+def test_a_scenarios_text_names_inputs_there_are():
+    assert worded("Press {jump}. {jump} jumps: {jump}", {"jump": "the right mouse button"}) == (
+        "Press the right mouse button. The right mouse button jumps: The right mouse button")
+    assert set(ON_A_CONTROLLER) == set(INPUT_NAMES) == set(input_names(Bindings(), False))
+    with pytest.raises(ValueError, match=r"scenario boost: its explanation: \{turbo\} is not "
+                                         r"an input"):
+        Scenario("boost", cars=CAR, explanation="Hold {turbo}")
+    with pytest.raises(ValueError, match="its instructions"):
+        Scenario("boost", cars=CAR, instructions="Hold {}")
+
+
+def test_the_painter_paints_a_lessons_words_in_a_box_and_its_hint_low_on_the_screen():
+    painter, frame = HudPainter(WIDTH, HEIGHT), np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+    simulation = attempt_simulation(LESSON, start="input")
+    snapshot = simulation.snapshot()
+    plain = painter.paint(frame, hud_after(OPEN_GOAL, NO_CONTROLS, 1, start="input"))
+    lesson = painter.paint(frame, scenario_hud_for(snapshot.scenario, snapshot.match, 100.0))
+    # The box is wider than its words: its left edge, where no banner reaches.
+    box = (slice(int(HEIGHT * 0.33), int(HEIGHT * 0.42)), slice(125, 160))
+    assert lesson[box].any() and not plain[box].any()
+    # With words under it the banner sits higher than it does alone.
+    rows = lesson[:, WIDTH // 2 - 40:WIDTH // 2 + 40].max(axis=(1, 2)) > 200
+    assert rows[int(HEIGHT * 0.14):int(HEIGHT * 0.25)].any()
+    simulation.step({PLAYER: Controls(throttle=1.0)})
+    snapshot = simulation.snapshot()
+    played = painter.paint(frame, scenario_hud_for(snapshot.scenario, snapshot.match, 0.0))
+    hint = (slice(int(HEIGHT * 0.82), int(HEIGHT * 0.88)), slice(WIDTH // 4, 3 * WIDTH // 4))
+    assert played[hint].any() and not played[box].any()
+    # A long paragraph is wrapped: more lines, a taller box.
+    wordy = painter.paint(frame, dataclasses.replace(
+        scenario_hud_for(snapshot.scenario, snapshot.match, 0.0), banner="Boost",
+        text=("word " * 60,)))
+    assert wordy[int(HEIGHT * 0.5):int(HEIGHT * 0.6), 125:160].any()
+
+
+def test_what_a_car_is_held_with_is_named_as_a_player_holds_it():
+    drift = Controls(throttle=1.0, steer=-1.0, handbrake=True)
+    assert held_inputs(drift, on_ground=True) == ("throttle", "left", "powerslide")
+    assert input_words(held_inputs(drift, True), ON_A_CONTROLLER) == (
+        "Throttle: right trigger", "Left", "Powerslide: B")
+    # In the air the stick tilts and turns, and a roll is the powerslide with the stick aside.
+    assert held_inputs(Controls(pitch=-1.0, jump=True), on_ground=False) == ("forward", "jump")
+    assert held_inputs(Controls(roll=1.0), on_ground=False) == ("right", "powerslide")
+    assert held_inputs(Controls(throttle=-1.0, boost=True, pitch=1.0), True) == ("reverse",
+                                                                                 "boost")
+    assert input_words(("jump", "forward")) == ("Jump", "Forward")
+    assert held_inputs(NO_CONTROLS, True) == ()
+
+
+def test_an_examples_frames_name_what_its_driver_holds_and_a_players_attempt_does_not():
+    env = SoccarEnv(scenario="tutorial-controls/flip")
+    env.name_inputs(input_names(Bindings(), on_controller=False))
+    nothing = env.action_space.sample() * 0
+    env.reset(seed=0, options={"demonstrate": True})
+    shown = []
+    for _ in range(40):
+        env.step(nothing)
+        shown.append(env._view.contents()[1].inputs)
+    assert shown[5] == ("Throttle: W",)
+    assert shown[22] == ("Throttle: W", "Jump: right mouse button")
+    # The second press, with the stick forward; it stays up a moment after it was let go.
+    assert shown[28] == shown[35] == ("Throttle: W", "Jump: right mouse button", "Forward")
+    assert env._view.contents()[1].hint.startswith("Jump, then hold W and press the right")
+    env.reset(seed=0)
+    throttle = nothing.copy()
+    throttle[0] = 1
+    env.step(throttle)
+    assert env._view.contents()[1].inputs == ()
 
 
 def test_a_scenario_without_a_time_limit_counts_the_time_played():

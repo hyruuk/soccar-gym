@@ -18,10 +18,15 @@ import numpy as np
 
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, collision_mesh_files, read_collision_mesh_file
 from .camera import CameraSettings, advance_rig, camera_view, start_rig
-from .hud import Hud, HudPainter, hud_for, scenario_hud_for
+from .hud import Hud, HudPainter, held_inputs, hud_for, input_words, scenario_hud_for
 from .match import Car, CarBody, match_car_bodies
 from .renderer import DEMOLITION_SECONDS, CarPose, Demolition, GateRing, Renderer, Scene
 from .snapshot import Snapshot
+
+
+#: How long an example's input stays on screen once it is let go: a press of a few steps,
+#: a jump's, can then be read.
+INPUT_SHOWN_SECONDS = 0.4
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,9 @@ class SoccarView:
         self._snapshot: Snapshot | None = None
         self._notice: Notice | None = None
         self._ball_cam, self._ball_cam_held = True, False
+        self._input_names: dict[str, str] = {}
+        self._example = False
+        self._held_ago: dict[str, float] = {}
         self._frame: np.ndarray | None = None
         self._demolitions: tuple[Demolition, ...] = ()
         if frame_size is not None:
@@ -79,9 +87,15 @@ class SoccarView:
         """Whether the camera is on ball cam."""
         return self._ball_cam
 
-    def start(self, snapshot: Snapshot, notice: Notice | None = None) -> None:
+    def start(self, snapshot: Snapshot, notice: Notice | None = None,
+              example: bool = False) -> None:
         """Settle the camera behind the car at a match's first snapshot: on ball cam, unless
-        it is an attempt at a scenario that starts on car cam."""
+        it is an attempt at a scenario that starts on car cam.
+
+        :param example: whether the frames name what the car is held with, as it plays: an
+            example's inputs, for whoever watches it to learn them.
+        """
+        self._example, self._held_ago = example, {}
         self._ball_cam = snapshot.scenario is None or snapshot.scenario.scenario.ball_cam
         self._ball_cam_held = False
         car = snapshot.car(self.car)
@@ -92,6 +106,13 @@ class SoccarView:
     def show_notice(self, notice: Notice) -> None:
         """Show ``notice`` alone, with no match to show."""
         self._snapshot, self._notice, self._frame = None, notice, None
+
+    def name_inputs(self, names: Mapping[str, str]) -> None:
+        """Say what holds each input for this player, ``{"boost": "X"}``: a scenario's text
+        that names an input in braces then shows it by that
+        (:func:`~soccar_gym.scenarios.model.worded`)."""
+        if dict(names) != self._input_names:
+            self._input_names, self._frame = dict(names), None
 
     def press_ball_cam(self, is_held: bool) -> None:
         """The ball cam button, held or not: a press switches between car cam and ball cam."""
@@ -113,6 +134,12 @@ class SoccarView:
                 if demolition.seconds + seconds < DEMOLITION_SECONDS - 1e-9)
         if self._snapshot is not None:
             self._demolitions += self._demolished_since(self._snapshot, snapshot)
+        if self._example:
+            car = snapshot.car(self.car)
+            shown = {name: ago + seconds for name, ago in self._held_ago.items()
+                     if ago + seconds <= INPUT_SHOWN_SECONDS}
+            self._held_ago = {**shown, **dict.fromkeys(
+                held_inputs(car.controls, car.is_on_ground), 0.0)}
         self._snapshot, self._notice, self._frame = snapshot, notice, None
 
     def contents(self) -> tuple[Scene, Hud] | Notice:
@@ -124,7 +151,14 @@ class SoccarView:
         if self._snapshot is not None:
             car = self._snapshot.car(self.car)
             if self._snapshot.scenario is not None:
-                hud = scenario_hud_for(self._snapshot.scenario, self._snapshot.match, car.boost)
+                hud = scenario_hud_for(self._snapshot.scenario, self._snapshot.match, car.boost,
+                                       self._input_names)
+                if self._example and self._snapshot.scenario.outcome is None:
+                    # In a fixed order, so that a box does not jump about as others come.
+                    order = ("reverse", "throttle", "boost", "powerslide", "jump", "left",
+                             "right", "forward", "back")
+                    held = [name for name in order if name in self._held_ago]
+                    hud = dataclasses.replace(hud, inputs=input_words(held, self._input_names))
             else:
                 hud = hud_for(self._snapshot.match, car.boost, self.car)
             if self._notice is not None:

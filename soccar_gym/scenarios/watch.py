@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING
 from ..controls import NO_CONTROLS, Controls
 from ..match import TICKS_PER_SECOND, Car, Team, TickEvents
 from .model import (AERIAL_BALL_HEIGHT, BALL_REST_Z, CAR_REST_Z, CARRY_ABOVE, CARRY_BESIDE,
-                    CARRY_SECONDS, FLICK_SECONDS, FLICK_SPEED_GAIN, HALF_FLIP_DEGREES,
-                    HALF_FLIP_SECONDS, LANDING_AIR_SECONDS, PLAYER, SAVE_SECONDS, SPEED_FLIP_DEGREES,
+                    CARRY_SECONDS, DRIFT_DEGREES, DRIFT_SECONDS, DRIFT_SPEED, FLICK_SECONDS,
+                    FLICK_SPEED_GAIN, HALF_FLIP_DEGREES, HALF_FLIP_SECONDS, LANDING_AIR_SECONDS,
+                    PLAYER, REVERSE_SPEED, SAVE_SECONDS, SPEED_FLIP_DEGREES,
                     SPEED_FLIP_NOSE_DEGREES, SPEED_FLIP_SECONDS, WALL_DEGREES, WAVEDASH_SECONDS,
                     WAVEDASH_SPEED_GAIN, Gate, Scenario, Vector)
 
@@ -32,6 +33,9 @@ _CAR_ON_WHEELS_Z = CAR_REST_Z + 10.0
 _BACKWARD_SHARE = 0.7
 _CARRY_TICKS = round(CARRY_SECONDS * TICKS_PER_SECOND)
 _SAVE_TICKS = round(SAVE_SECONDS * TICKS_PER_SECOND)
+_DRIFT_TICKS = round(DRIFT_SECONDS * TICKS_PER_SECOND)
+#: A boost of 100 as RocketSim holds it, give or take its arithmetic.
+_FULL_BOOST = 100.0 - 1e-3
 
 
 @dataclass
@@ -102,6 +106,9 @@ class Watch:
         self._carry_ticks = 0
         self._carried_at: int | None = None
         self._touched_at: int | None = None
+        self._reversing = self._supersonic = self._jumped_again = False
+        self._drift_ticks = 0
+        self._boost = scenario.boost if start.boost is None else start.boost
         #: The way along y to the player's own goal.
         self._own_goal = -1.0 if player.team is Team.BLUE else 1.0
 
@@ -120,6 +127,10 @@ class Watch:
         if physics_ran:
             self._watch_ball(events, marks)
             self._watch_car(arena, events, marks)
+            self._watch_driving(arena.car(self._player),
+                                controls.get(self._player, NO_CONTROLS), marks)
+            if any(car != self._player for car in events.demolished):
+                marks.add("demolition")
         return ScenarioEvents(events.goal, events.touched, events.demolished,
                               events.ball_on_ground, frozenset(marks))
 
@@ -175,6 +186,34 @@ class Watch:
             marks.add("gate")
         self._position = position
 
+    def _watch_driving(self, state, controls: Controls, marks: set[str]) -> None:
+        """Mark what the car began to do this tick: drive backward, go supersonic, drift,
+        jump a second time; and a boost that came to full."""
+        axes, velocity = state.rot_mat, state.vel
+        along = velocity.x * axes.forward.x + velocity.y * axes.forward.y \
+            + velocity.z * axes.forward.z
+        across = velocity.x * axes.right.x + velocity.y * axes.right.y \
+            + velocity.z * axes.right.z
+        reversing = state.is_on_ground and along <= -REVERSE_SPEED
+        if reversing and not self._reversing:
+            marks.add("reverse")
+        self._reversing = reversing
+        if state.is_supersonic and not self._supersonic:
+            marks.add("supersonic")
+        self._supersonic = state.is_supersonic
+        slides = (state.is_on_ground and controls.handbrake
+                  and math.hypot(along, across) >= DRIFT_SPEED
+                  and abs(across) >= math.tan(math.radians(DRIFT_DEGREES)) * abs(along))
+        self._drift_ticks = self._drift_ticks + 1 if slides else 0
+        if self._drift_ticks == _DRIFT_TICKS:
+            marks.add("drift")
+        if state.has_double_jumped and not self._jumped_again:
+            marks.add("double_jump")
+        self._jumped_again = state.has_double_jumped
+        if state.boost >= _FULL_BOOST > self._boost:
+            marks.add("full_boost")
+        self._boost = state.boost
+
     def _watch_dodge(self, state, axes, marks: set[str]) -> None:
         """Note a dodge that began this tick, and mark what the latest one came to: a wavedash
         or a speed flip when the car comes down from it, a half-flip while it stands turned
@@ -190,6 +229,7 @@ class Watch:
             self._dodge = _Dodge(self._tick, torque.y / size, -torque.x / size,
                                  (axes.forward.x / flat, axes.forward.y / flat), self._speed,
                                  self._ball_speed, axes.forward.z)
+            marks.add("dodge")
         self._flipped = flipped
         dodge = self._dodge
         if dodge is None:

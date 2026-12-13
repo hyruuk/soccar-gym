@@ -43,7 +43,7 @@ keys that start over or skip do nothing, no progress is kept, and the window clo
 program is through.
 
 The keyboard and mouse follow Rocket League's PC defaults, and an Xbox-style controller works
-too. With ``--input analog``, the default, its triggers and left stick count as far as they are
+too (with boost on X and powerslide on B, where Rocket League has them the other way round). With ``--input analog``, the default, its triggers and left stick count as far as they are
 pushed, as in Rocket League; with ``--input digital`` they count as buttons, all or nothing, as
 a scanner's controller may give them. A key is always a full push. The controller and camera
 options are Rocket League's settings, in its units, so a player can bring their own.
@@ -56,8 +56,8 @@ reverse           S                     left trigger
 stick left/right  A / D                 left stick
 stick up/down     W / S                 left stick
 jump              right mouse button    A
-boost             left mouse button     B
-powerslide        left Shift            X
+boost             left mouse button     X
+powerslide        left Shift            B
 ball cam          Space                 Y
 air roll left     Q
 air roll right    E
@@ -115,13 +115,14 @@ from .menu import (Command, Menu, MenuPainter, Request, Row, ServerFinder,  # no
 from .pacing import wait_for  # noqa: E402
 from .scenarios.files import collections as pack_collections  # noqa: E402
 from .scenarios.files import find, load_pack, pack_files  # noqa: E402
+from .scenarios.model import worded  # noqa: E402
 from .scenarios.program import ON_FAIL, Program, Run  # noqa: E402
 from .scenarios.progress import FILE_NAME as PROGRESS_FILE_NAME  # noqa: E402
 from .scenarios.progress import Progress  # noqa: E402
 from .scenarios.rules import ATTEMPT_STARTS  # noqa: E402
 from .settings import (MOUSE_BUTTONS, PAD_BUTTONS, Bindings, PlaySettings,  # noqa: E402
-                       ResolvedBindings, SettingsError, bot_seats, key_name, load_settings,
-                       save_settings, settings_path)
+                       ResolvedBindings, SettingsError, bot_seats, input_names, key_name,
+                       load_settings, save_settings, settings_path)
 
 #: A trigger holds its button past this share of its travel, the stick past this deflection.
 TRIGGER_PRESSED = 0.3
@@ -540,10 +541,18 @@ class PlayWindow:
                 self.menu.message = f"Could not save the settings: {error}"
         session = apply_flags(settings, self._flags)
         self._bindings = session.bindings.resolve()
+        self._name_inputs()
         if hasattr(self, "_window"):
             self._show_fullscreen(session.fullscreen, session)
             if self._env is None:
                 self._set_frame_size(session.frame_size(self._screen))
+
+    def _name_inputs(self) -> None:
+        """Tell the match under way what holds each input for this player, a controller's
+        buttons if one is plugged in, so that a lesson's text names them."""
+        if getattr(self, "_env", None) is not None:
+            self._env.name_inputs(input_names(self._session().bindings,
+                                              self._controller is not None))
 
     def _window_size(self, session: PlaySettings) -> tuple[int, int]:
         return (self._screen or session.window) if session.fullscreen else session.window
@@ -640,6 +649,7 @@ class PlayWindow:
             self._stop_host()
             raise
         self._env, self._request, self._playing = env, request, True
+        self._name_inputs()
         self._run, self._next_at, self._let_go = run, None, run is None
         self._input_mode = session.input_mode
         self._set_frame_size(size)
@@ -705,6 +715,7 @@ class PlayWindow:
         if (event.type == pygame.CONTROLLERDEVICEADDED and self._controller is None
                 and sdl_controller.is_controller(event.device_index)):
             self._controller = sdl_controller.Controller(event.device_index)
+            self._name_inputs()
         if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
             self._toggle_fullscreen()
             return False
@@ -1240,7 +1251,7 @@ def _list_scenarios() -> None:
             continue
         print(f"{name}: {pack.title}. {pack.description}")
         for scenario in pack.scenarios:
-            print(f"  {name}/{scenario.name}: {scenario.instructions}")
+            print(f"  {name}/{scenario.name}: {worded(scenario.instructions)}")
     for collection, files in pack_collections().items():
         print(f"{collection}: a collection of {len(files)} packs, each named as a pack is")
         for name, path in files.items():

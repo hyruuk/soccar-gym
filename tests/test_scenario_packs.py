@@ -4,7 +4,8 @@ doing nothing does not, nor does the plain way round the mechanic it is there to
 import dataclasses
 
 import pytest
-from scripted import Aerial, Carry, DriveAtBall, HalfFlip, Pilot, SpeedFlip, Wavedash, fly
+from scripted import (Aerial, Carry, DriftTurn, DriveAtBall, FrontFlip, HalfFlip, Hop,
+                      JumpOffTheRoof, Pilot, SpeedFlip, Straight, Wavedash, fly)
 
 from soccar_gym.env import SoccarEnv
 from soccar_gym.scenarios.demos import (AerialShot, BotAtTheWheel, Demonstration, Recorded,
@@ -15,7 +16,9 @@ from soccar_gym.scenarios.demos import (AerialShot, BotAtTheWheel, Demonstration
 from soccar_gym.controls import NO_CONTROLS
 from soccar_gym.scenarios import PLAYER
 from soccar_gym.scenarios.attempt import attempt_simulation
-from soccar_gym.scenarios.files import BUILT_IN_FOLDER, ScenarioFileError, load_pack
+from soccar_gym.scenarios.files import (BUILT_IN_FOLDER, TEACHING_ORDER, TUTORIAL,
+                                        ScenarioFileError, load_pack, pack_files)
+from soccar_gym.scenarios.model import INPUT_NAMES, worded
 
 #: Ways round a mechanic, which must not pass the scenario that teaches it.
 PLAIN_WAYS = {
@@ -30,6 +33,16 @@ PLAIN_WAYS = {
         "a flip straight ahead, cancelled": lambda: SpeedFlip(degrees=0.0)},
     "aerial-shots/lob-ahead": {"driving it in along the floor": DriveAtBall},
     "aerial-shots/fast-aerial-shot": {"an aerial with one jump": lambda: AerialShot(jumps=1)},
+    # The tutorial: each lesson asks for the control it teaches.
+    "tutorial-controls/reverse": {"turning round and driving through": lambda: DriftTurn(
+        slide=False)},
+    "tutorial-controls/boost": {"the throttle alone": Straight},
+    "tutorial-controls/drift": {"a turn without a slide": lambda: DriftTurn(slide=False)},
+    "tutorial-controls/double-jump": {"one jump": lambda: Hop(within=900.0)},
+    "tutorial-controls/flip": {"a second jump, the stick let go": lambda: FrontFlip(stick=False),
+                               "driving": Straight},
+    "tutorial-controls/air-control": {"landing on the roof and jumping off it": JumpOffTheRoof},
+    "tutorial-rules/demolition": {"running into it without boost": Straight},
     "mechanics/kickoff": {
         "driving": lambda: SpeedFlip(flip=False),
         "a front flip": lambda: SpeedFlip(degrees=0.0, cancel=False),
@@ -61,7 +74,8 @@ def test_a_mechanics_scenario_is_not_passed_the_plain_way(name, way):
     assert flown.outcome == "failed", (flown.reason, flown.seconds)
 
 
-@pytest.mark.parametrize("pack", ["basics", "mechanics", "aerial-shots"])
+@pytest.mark.parametrize("pack", ["tutorial-controls", "tutorial-rules", "basics", "mechanics",
+                                  "aerial-shots"])
 def test_the_demonstrations_pass_through_the_envs_analog_actions_too(pack):
     env = SoccarEnv(scenario=pack, input_mode="analog", attempt_start="now")
     for place, scenario in enumerate(env.pack.scenarios):
@@ -160,6 +174,33 @@ def test_a_built_in_bot_can_be_a_scenarios_example_and_then_drives_the_players_c
     assert shown.simulation.returned_controls[PLAYER] is not None
     with pytest.raises(ValueError, match="has no example"):
         Demonstration(dataclasses.replace(scenario, demo=None))
+
+
+def test_the_tutorial_is_two_sequences_of_lessons_played_before_every_other_pack():
+    assert TUTORIAL == ("tutorial-controls", "tutorial-rules")
+    assert TEACHING_ORDER[:2] == TUTORIAL and list(pack_files())[:3] == [*TUTORIAL, "basics"]
+    controls, rules = (load_pack(BUILT_IN_FOLDER / f"{name}.toml") for name in TUTORIAL)
+    assert (controls.title, rules.title) == ("Controls", "The rules of the game")
+    assert [scenario.name for scenario in controls.scenarios] == [
+        "drive", "steer", "reverse", "boost", "drift", "jump", "double-jump", "flip",
+        "air-control", "ball-cam"]
+    assert [scenario.name for scenario in rules.scenarios] == [
+        "score", "defend", "kickoff", "walls", "boost-pads", "demolition", "overtime"]
+    # What each control lesson passes on is the control it teaches.
+    assert {scenario.name: scenario.passes[0] for scenario in controls.scenarios
+            if scenario.passes != ("gates",)} == {
+        "reverse": "reverse then gates", "boost": "supersonic", "drift": "drift then gates",
+        "flip": "dodge then landed", "air-control": "landed", "ball-cam": "touch"}
+    assert controls.scenarios[-1].ball_cam is False             # it starts on car cam
+    for scenario in controls.scenarios + rules.scenarios:
+        # A lesson: words to read first, that fit their box, and name inputs there are.
+        paragraphs = scenario.explanation.splitlines()
+        assert 2 <= len(paragraphs) <= 3 and len(scenario.explanation) <= 520, scenario.name
+        assert "{" not in worded(scenario.explanation) + worded(scenario.instructions)
+        assert len(worded(scenario.instructions, {
+            name: "the right mouse button" for name in INPUT_NAMES})) <= 80, scenario.name
+    # No lesson before the boost's has any boost to hold.
+    assert [scenario.boost for scenario in controls.scenarios[:3]] == [0.0, 0.0, 0.0]
 
 
 def test_the_aerial_shots_pack_asks_for_a_goal_off_a_touch_in_the_air():

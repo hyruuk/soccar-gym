@@ -36,8 +36,8 @@ from .hud import CLOCK_BOX, FONT_FILE, TEAM_COLORS, WHITE  # noqa: E402
 from .lan.connection import find_servers, server_address  # noqa: E402
 from .lan.protocol import Announcement  # noqa: E402
 from .match import Team  # noqa: E402
-from .scenarios.files import (Pack, ScenarioFileError, collections,  # noqa: E402
-                              load_pack, pack_files)
+from .scenarios.files import (BUILT_IN_FOLDER, TUTORIAL, Pack,  # noqa: E402
+                              ScenarioFileError, collections, load_pack, pack_files)
 from .scenarios.program import Program  # noqa: E402
 from .scenarios.progress import Progress  # noqa: E402
 from .settings import (BUTTON_LABELS, DEFAULT_BINDINGS, TEAM_SIZES, Bindings,  # noqa: E402
@@ -568,8 +568,7 @@ TRAINING_PASSES = (1, 2, 3, 5, 10)
 def _pack_row(menu: Menu, pack: Pack) -> Row:
     """A pack's row: its title, and how much of it was passed."""
     # Only what can be passed counts: free play cannot.
-    graded = [scenario for scenario in pack.scenarios
-              if scenario.passes or scenario.after_time == "pass"]
+    graded = _graded(pack)
     passed = sum(menu.progress.of(pack.name, scenario.name)["passes"] > 0 for scenario in graded)
     return Row(pack.title, f"{passed}/{len(graded)} passed" if graded else "",
                accept=lambda: menu.push(pack_screen(menu, pack)))
@@ -580,13 +579,32 @@ def _collection_title(name: str) -> str:
     return name.replace("-", " ").replace("_", " ").capitalize()
 
 
-def training_screen(menu: Menu) -> Screen:
-    """The packs of scenarios: soccar-gym's own, then the player's, then the player's
-    collections, each a screen of its own."""
+def _graded(pack: Pack) -> list:
+    """The scenarios of ``pack`` that can be passed."""
+    return [scenario for scenario in pack.scenarios
+            if scenario.passes or scenario.after_time == "pass"]
+
+
+def tutorial_screen(menu: Menu, packs: Sequence[Pack]) -> Screen:
+    """The tutorial: its sequences, in the order they are meant to be played."""
     def rows() -> list[Row]:
-        rows = []
-        for path in pack_files().values():
+        return [*(_pack_row(menu, pack) for pack in packs), Row("Back", accept=menu.pop)]
+
+    return Screen("TUTORIAL", rows,
+                  subtitle=lambda: "Start here: each lesson says what to do, and shows it "
+                                   "if you ask")
+
+
+def training_screen(menu: Menu) -> Screen:
+    """The tutorial first, then the packs of scenarios: soccar-gym's own, the player's, and
+    the player's collections, each a screen of its own."""
+    def rows() -> list[Row]:
+        rows, tutorial = [], []
+        for name, path in pack_files().items():
             try:
+                if name in TUTORIAL and path.parent == BUILT_IN_FOLDER:
+                    tutorial.append(load_pack(path))
+                    continue
                 rows.append(_pack_row(menu, load_pack(path)))
             except (ScenarioFileError, OSError) as error:
                 reason = str(error).removeprefix(f"{path}: ")
@@ -595,6 +613,12 @@ def training_screen(menu: Menu) -> Screen:
             rows.append(Row(_collection_title(name), f"{len(files)} packs",
                             accept=lambda name=name, files=files: menu.push(
                                 collection_screen(menu, name, files))))
+        if tutorial:
+            lessons = [(pack, scenario) for pack in tutorial for scenario in _graded(pack)]
+            passed = sum(menu.progress.of(pack.name, scenario.name)["passes"] > 0
+                         for pack, scenario in lessons)
+            rows.insert(0, Row("Tutorial", f"{passed}/{len(lessons)} passed",
+                               accept=lambda: menu.push(tutorial_screen(menu, tutorial))))
         return [*rows, Row("Back", accept=menu.pop)]
 
     return Screen("TRAINING", rows,

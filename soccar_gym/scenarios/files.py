@@ -13,6 +13,7 @@
     name = "open-goal"
     title = "Open goal"
     instructions = "Drive the ball into the goal."
+    explanation = "A lesson's words, before the attempt starts. {boost} is your boost button."
     passes = ["goal"]              # marks; see soccar_gym.scenarios.model
     fails = []
     time_limit = 8                 # seconds; false for none
@@ -62,10 +63,13 @@ from .model import BallStart, CarStart, Gate, Scenario
 
 #: The packs that come with soccar-gym.
 BUILT_IN_FOLDER = Path(__file__).resolve().parent / "packs"
-#: Those of them that teach, in the order they teach in; any other comes after, by name.
-TEACHING_ORDER = ("basics", "mechanics", "aerial-shots")
+#: The tutorial: the packs to play first, in their order. The training menu keeps them
+#: together, ahead of the others.
+TUTORIAL = ("tutorial-controls", "tutorial-rules")
+#: The packs that teach, in the order they teach in; any other comes after, by name.
+TEACHING_ORDER = (*TUTORIAL, "basics", "mechanics", "aerial-shots")
 _PACK_KEYS = {"title", "description", "author", "tags", "source"}
-_SCENARIO_KEYS = {"name", "title", "instructions", "passes", "fails", "time_limit",
+_SCENARIO_KEYS = {"name", "title", "instructions", "explanation", "passes", "fails", "time_limit",
                   "after_time", "boost", "unlimited_boost", "pads", "ball_cam", "demo", "ball",
                   "cars", "gates"}
 _BALL_KEYS = {"position", "velocity", "angular_velocity"}
@@ -285,7 +289,7 @@ def _scenario(entry: Any, folder: Path) -> Scenario:
     if "name" not in entry:
         raise ValueError("it has no name")
     values: dict[str, Any] = {key: entry[key] for key in (
-        "name", "title", "instructions", "passes", "fails", "after_time", "boost",
+        "name", "title", "instructions", "explanation", "passes", "fails", "after_time", "boost",
         "unlimited_boost", "pads", "ball_cam", "demo") if key in entry}
     if "demo" in entry:
         demo = dict(_table(entry["demo"], "demo"))

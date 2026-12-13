@@ -142,6 +142,8 @@ tags = ["Aerials"]                 # what it trains: a collection's packs are pi
 name = "high-ball"                 # lower case, digits and dashes
 title = "High ball"
 instructions = "Fly up and touch the ball"   # 60 characters at most
+explanation = """
+Hold {boost} with the nose up: the car flies."""   # optional: makes the scenario a lesson
 passes = ["aerial_touch"]          # marks: the first to hold passes the attempt
 fails = ["ball_landed"]            # marks: the first to hold fails it
 time_limit = 8                     # seconds; false for none
@@ -166,7 +168,8 @@ speed = 500                        # along its nose; or velocity = [x, y, z]
 [scenario.cars.orange1]            # other cars are optional
 position = [0, 4000, 17]
 yaw = -90
-bot = "chaser"                     # or "beast", or a hosted bot: "rlbot:rlgym/nexto"
+bot = "chaser"                     # or "beast", a hosted bot: "rlbot:rlgym/nexto", or
+                                   # "parked": a car that stays where it is put
 
 [[scenario.gates]]                 # rings to pass through, in order
 position = [0, 1000, 400]
@@ -174,6 +177,17 @@ radius = 250
 normal = [0, 1, 0]                 # the way it faces
 one_way = false                    # true: only along the normal counts
 ```
+
+**A lesson.** A scenario with an `explanation` shows it in a box under the title until the
+attempt starts, a paragraph for each line of it, and keeps its `instructions` low on the
+screen while it is played. In both texts an input is named in braces, and the display puts
+what holds it for the player in its place: the key or the button it is bound to, on the device
+they play with (`Hold {boost}` reads "Hold X" on a controller with the default bindings, "Hold
+the left mouse button" on the keyboard and mouse). The names: `{throttle}`, `{reverse}`,
+`{steer}`, `{pitch}` (the stick, or the keys that tilt the car), `{forward}` (the stick pushed
+forward, or its key), `{jump}`, `{boost}`, `{powerslide}`, `{ball_cam}`, `{air_roll_left}`,
+`{air_roll_right}`. A file that names another is refused. An env's frames word them by their
+own names ("the boost button") until `env.name_inputs(names)` says what holds them.
 
 ### Marks
 
@@ -194,6 +208,13 @@ one_way = false                    # true: only along the normal counts
 | `wavedash` | the car landed on its wheels at most 0.3 s after it dodged, at least 350 uu/s faster over the floor |
 | `half_flip` | at most 1.5 s after a backward dodge the car was on its wheels, facing at least 135 degrees away |
 | `speed_flip` | the car landed at most 1.25 s after a dodge 15 to 50 degrees off straight ahead, its nose never more than 30 degrees below level: a diagonal flip, cancelled |
+| `reverse` | the car drove backward on its wheels, at 300 uu/s or more |
+| `supersonic` | the car became supersonic (2,200 uu/s: it takes boost, or a flip at top speed) |
+| `drift` | the car slid on its wheels with the powerslide held for 0.2 s: 500 uu/s or more, 25 degrees or more off where its nose points |
+| `double_jump` | the car jumped a second time in the air, the stick let go |
+| `dodge` | the car flipped: a second jump with the stick held a way |
+| `full_boost` | the car's boost came to 100 from less |
+| `demolition` | the player's car demolished another |
 | `time` | the time limit ran out |
 
 A tick with a pass and a fail passes. `time` fails the attempt; with
@@ -243,16 +264,48 @@ A scenario's `demo` names the driver that shows how it is done, with the driver'
 | `speed_flip` | a speed flip, then at the ball or the next gate | `degrees`: the dodge's angle |
 | `aerial_shot` | meets a ball in the air and knocks it at the goal: drives up, takes off once a short enough flight gets it behind the ball, and flies there at the soonest moment its boost allows, worked out again every step | `max_flight`: the longest flight it takes off for, s; `jumps`: 1 or 2; `behind`: how far behind the ball it aims, uu; `aim_height`: how high in the goal it sends the ball; `effort`, `ground_speed`, `wait` |
 | `beast` | Beast, the built-in bot, plays the scenario as it plays a match | |
+| `straight` | holds the throttle, the nose where it is | `throttle`: 1 forward, -1 backward; `boost` |
+| `drift_turn` | turns round to the next gate, the powerslide held until the nose is nearly on it | `slide_past`: the angle off the gate, degrees, under which it lets the powerslide go; `slide`: false turns without it |
+| `hop` | drives at the next gate and jumps into it | `within`: from how far, uu; `jumps`: 1 or 2 |
+| `front_flip` | drives off, jumps, and jumps again with the stick forward | `stick`: false leaves it alone, a double jump |
+| `upright` | in the air, rolls and tilts the car until its wheels are down | |
 | `recorded` | gives again, step by step, the controls of an attempt that was played | `file`: a file of recordings, from the pack's folder; `take`: the recording's name in it; `by`: whose attempt it is, shown with the example |
 
 The `pilot` and `aerial_shot` go by what they see, so they may well pass a scenario of your
 own; the others repeat fixed steps and fit the starts they were written for. The settings of
 the `aerial-shots` pack's examples were found by trying a grid of them in the simulation and
 keeping, for each scenario, one whose neighbours pass too. A driver shows that a scenario can be
-passed, not how well it can be played.
+passed, not how well it can be played. `pilot` takes `boost = false` to drive without it.
+
+While an example plays, the frames name what its driver holds, each in a box low on the
+screen ("Throttle: right trigger", "Powerslide: B", "Left"), so that it shows which inputs do
+it and when; a press stays up for 0.4 s after it is let go.
 
 ## The packs that come with it
 
+- The tutorial, two packs of lessons that Training lists first, on a screen of their own.
+  Each lesson says what it is about before it starts, asks for the one thing it teaches, and
+  has an example.
+
+  `tutorial-controls` (Controls), with what each lesson passes on:
+
+  | lesson | passes on |
+  |---|---|
+  | `drive`, `steer` | the rings, without boost |
+  | `reverse` | `reverse then gates`: the ring behind the car, reached backward |
+  | `boost` | `supersonic` |
+  | `drift` | `drift then gates`: the ring behind the car, after a slide with the powerslide held |
+  | `jump`, `double-jump` | a ring over the floor, at the height of one jump, then of two |
+  | `flip` | `dodge then landed` |
+  | `air-control` | `landed`, from a fall upside down: there is time to land on the wheels, not to land on the roof and jump off it |
+  | `ball-cam` | `touch`, of a ball behind the car, from car cam |
+
+  `tutorial-rules` (The rules of the game), one phase for each rule: `score` (a goal),
+  `defend` (a shot to keep out), `kickoff` (first to the ball, against the chaser, with a
+  kickoff's boost), `walls` (`wall_touch`: the walls are driven on), `boost-pads`
+  (`full_boost` from an empty tank: small pads give 12, big ones 100), `demolition`
+  (`demolition` of a parked car), `overtime` (a goal against an opponent; its text says how a
+  match ends at 0:00 and what overtime is).
 - `basics`: an open goal, a rolling ball, a slalom, a jump, a double jump, a take-off, three
   rings in the air, a touch in the air, a shot from the air, a save.
 - `mechanics`: what guides to playing well teach next, in the order of the ranks they teach

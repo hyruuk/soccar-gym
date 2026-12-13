@@ -1,0 +1,177 @@
+# The tutorial's second sequence: the rules of the game, one phase after the other, each with
+# something to do that shows the rule. Lengths in uu, speeds in uu/s, angles in degrees; yaw 90
+# faces orange's goal (+y). {throttle}, {boost} and the like are shown as the key or the button
+# that holds that input.
+
+[pack]
+title = "The rules of the game"
+description = "Tutorial, part 2: the goals, the kickoff, the walls, boost pads, demolitions, the clock."
+
+[[scenario]]
+name = "score"
+title = "Score"
+instructions = "Drive the ball into the orange goal"
+explanation = """
+Two teams, blue and orange, of one to three cars each, and one ball. You are blue, and you attack the orange goal.
+It is a goal when the whole ball is over the line. Cars play the ball by hitting it with any part of themselves: there is no other way to move it.
+The team with more goals when the time is up wins."""
+demo = { driver = "pilot", aim = "shot", boost = false }
+passes = ["goal"]
+time_limit = 10
+
+[scenario.ball]
+position = [0, 3800, 93.15]
+
+[scenario.cars.blue1]
+position = [0, 2000, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "defend"
+title = "Defend"
+instructions = "Keep the ball out of the blue goal"
+explanation = """
+The blue goal, behind you, is yours to defend: a ball that goes in there is a goal for orange, whoever touched it last.
+There is no goalkeeper and no fixed position: every car may go anywhere and do anything.
+The ball is rolling at your goal. Get in its way."""
+demo = { driver = "pilot", aim = "block", boost = false }
+fails = ["conceded"]
+time_limit = 5
+after_time = "pass"
+
+[scenario.ball]
+position = [700, -1200, 93.15]
+velocity = [-560, -1900, 0]
+
+[scenario.cars.blue1]
+position = [0, -4700, 17]
+yaw = 90
+
+
+[[scenario]]
+name = "kickoff"
+title = "Kickoff"
+instructions = "Get to the ball: the clock starts at the first touch"
+explanation = """
+A match starts with a kickoff, and so does play after every goal: the ball at the centre, each team's cars on spots that mirror the other's, and a countdown from 3 during which nothing moves.
+A match lasts 5 minutes, unless it is set up otherwise. The clock runs from a kickoff's first touch of the ball to the next goal.
+Every car starts a kickoff with a third of a tank of boost. Race the orange car to the ball."""
+demo = { driver = "pilot" }
+passes = ["touch"]
+fails = ["conceded"]
+time_limit = 8
+boost = 33.3
+unlimited_boost = false
+pads = true
+
+[scenario.cars.blue1]
+position = [-2048, -2560, 17]
+yaw = 45
+
+[scenario.cars.orange1]
+position = [2048, 2560, 17]
+yaw = -135
+bot = "chaser"
+
+
+[[scenario]]
+name = "walls"
+title = "The walls"
+instructions = "Drive up the wall and touch the ball from it"
+explanation = """
+The pitch is a closed box. Nothing goes out of play: the ball bounces off the walls and the ceiling, and play goes on.
+Cars drive on the walls too. The floor curves up into them: drive at a wall and the car climbs it.
+The ball hangs against the side wall. Drive up to it."""
+demo = { driver = "drive_at_ball" }
+passes = ["wall_touch"]
+time_limit = 10
+
+[scenario.ball]
+position = [3990, 600, 500]
+
+[scenario.cars.blue1]
+position = [1600, -1400, 17]
+yaw = 45
+
+
+[[scenario]]
+name = "boost-pads"
+title = "Boost pads"
+instructions = "Drive over the pads until your boost is full"
+explanation = """
+Boost comes from the pads on the floor. A small pad gives 12 of the tank's 100, and is back 4 seconds after it was taken. The six big ones, in the corners and at both ends of the halfway line, fill the tank, and are back after 10 seconds.
+Any car can take any pad: boost taken is boost the other team does not get.
+Your tank is empty. The rings stand over two small pads and a big one."""
+demo = { driver = "pilot" }
+passes = ["full_boost"]
+time_limit = 12
+ball = false
+boost = 0
+unlimited_boost = false
+pads = true
+
+[scenario.cars.blue1]
+position = [1500, -3400, 17]
+yaw = 90
+
+[[scenario.gates]]
+position = [1788, -2300, 110]
+radius = 220
+
+[[scenario.gates]]
+position = [2048, -1036, 110]
+radius = 220
+
+[[scenario.gates]]
+position = [3584, 0, 110]
+radius = 260
+
+
+[[scenario]]
+name = "demolition"
+title = "Demolition"
+instructions = "Hold {boost} and run into the orange car"
+explanation = """
+A car that is hit by a supersonic opponent is demolished: it is gone, and comes back 3 seconds later near its own goal. That is allowed, and part of the game.
+Slower contact only shoves: cars may bump and block each other as they like.
+The orange car is parked ahead. Hit it at full speed."""
+demo = { driver = "straight", boost = true }
+passes = ["demolition"]
+time_limit = 8
+ball = false
+
+[scenario.cars.blue1]
+position = [0, -4000, 17]
+yaw = 90
+
+[scenario.cars.orange1]
+position = [0, 1200, 17]
+yaw = 0
+bot = "parked"
+
+
+[[scenario]]
+name = "overtime"
+title = "The clock"
+instructions = "Overtime: score before the orange car gets back"
+explanation = """
+When the clock reaches 0:00, play goes on until the ball next touches the floor: a ball in the air can still be scored. Then the team with more goals has won.
+If the scores are level, the match goes into overtime, which has no clock: the next goal wins.
+This is overtime. The ball is in front of the orange goal, and the orange car is on its way back."""
+demo = { driver = "pilot", aim = "shot" }
+passes = ["goal"]
+fails = ["conceded"]
+time_limit = 12
+
+[scenario.ball]
+position = [0, 3300, 93.15]
+
+[scenario.cars.blue1]
+position = [300, 1300, 17]
+yaw = 90
+
+[scenario.cars.orange1]
+position = [-600, -2500, 17]
+yaw = 90
+bot = "chaser"
