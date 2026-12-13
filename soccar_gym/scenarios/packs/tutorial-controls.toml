@@ -12,8 +12,7 @@ name = "drive"
 title = "Drive"
 instructions = "Hold {throttle} and go through the ring"
 explanation = """
-{throttle} moves the car forward. When you release it, the car stops slowly.
-You can do each lesson again as many times as necessary. The bottom line of the screen shows the keys that start the lesson again or show an example."""
+{throttle} moves the car forward. When you release it, the car stops slowly."""
 demo = { driver = "pilot", boost = false }
 passes = ["gates"]
 time_limit = 8

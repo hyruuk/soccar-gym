@@ -142,7 +142,7 @@ def test_a_view_turns_the_pages_and_opens_a_scenario_played_again_on_its_last_pa
     simulation = attempt_simulation(LESSON, start="now")
     view.start(simulation.snapshot())
     assert not view.turn_page(-1)
-    env = SoccarEnv(scenario="tutorial-controls/drive")
+    env = SoccarEnv(scenario="tutorial-controls/steer")
     env.reset(seed=0)
     env.show_pages("Enter", "Backspace")
     assert env.turn_page(1) and not env.turn_page(1)
@@ -234,6 +234,25 @@ def test_an_env_turns_the_pages_with_the_jump_and_powerslide_buttons_and_the_car
         SoccarEnv(input_names={"turbo": "X"})
 
 
+def test_an_env_leaves_how_an_attempt_ended_out_of_its_frames_when_asked():
+    def ended(**arguments):
+        env = SoccarEnv(scenario="tutorial-controls/drive", attempt_start="now", **arguments)
+        _, info = env.reset(seed=0, options={"demonstrate": True})
+        terminated = False
+        while not terminated:
+            _, _, terminated, _, info = env.step(_buttons())
+        return env, info
+
+    env, info = ended()
+    assert env._view.contents()[1].banner == "PASSED" and env.provenance()["show_outcome"]
+    env, info = ended(show_outcome=False)
+    hud = env._view.contents()[1]
+    assert info["scenario_outcome"] == "passed" and env.provenance()["show_outcome"] is False
+    assert (hud.banner, hud.caption) == ("", "") and hud.hint     # As in play: what to do.
+    with pytest.raises(ValueError, match="show_outcome"):
+        SoccarEnv(show_outcome="no")
+
+
 def test_an_env_plays_each_scenarios_example_before_the_players_first_attempt_at_it():
     """By the seed, and by nothing the env played before: an attempt replays from its seed."""
     make = lambda: SoccarEnv(scenario="tutorial-controls", attempt_start="pages",   # noqa: E731
@@ -248,6 +267,8 @@ def test_an_env_plays_each_scenarios_example_before_the_players_first_attempt_at
             env.step(_buttons(Button.JUMP)), env.step(nothing)
 
     _, info = env.reset(seed=0)
+    assert info["scenario_example"] and hint(env) == "Press A to see an example"   # One page.
+    _, info = env.reset(seed=2)                           # The second lesson, of two pages.
     assert info["scenario_example"] and env.snapshot.scenario.waiting      # It waits to be read.
     assert hint(env) == "1/2   ·   Press A to continue"
     env.turn_page(1)
@@ -258,14 +279,14 @@ def test_an_env_plays_each_scenarios_example_before_the_players_first_attempt_at
         _, reward, terminated, _, info = env.step(nothing)
     assert (reward, info["scenario_outcome"], info["scenario_example"]) == (1.0, "passed", True)
     # The seed after it is the player's attempt at the same scenario, open where its text ends.
-    _, info = env.reset(seed=1)
-    assert (info["scenario"], info["scenario_example"]) == ("tutorial-controls/drive", False)
+    _, info = env.reset(seed=3)
+    assert (info["scenario"], info["scenario_example"]) == ("tutorial-controls/steer", False)
     assert hint(env) == "2/2   ·   Press A to begin   ·   B: previous page"
     begin()
     assert not env.step(nothing)[2] and env.sample()["blue1_returned_throttle"] == 0.0
     # An env that has played nothing gives the same for the same seed.
     fresh = make()
-    assert fresh.reset(seed=1)[1]["scenario_example"] is False
+    assert fresh.reset(seed=3)[1]["scenario_example"] is False
     assert hint(fresh) == "2/2   ·   Press A to begin   ·   B: previous page"
     names = [scenario.name for scenario in env.pack.scenarios]
     played = [(fresh.reset(seed=seed)[1]["scenario"].split("/")[1],

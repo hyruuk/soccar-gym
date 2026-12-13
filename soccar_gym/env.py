@@ -270,6 +270,9 @@ class SoccarEnv(gymnasium.Env):
         opens on the last page.
     :param input_names: what holds each input for the player who reads the frames,
         ``{"jump": "A", "boost": "X"}`` (:meth:`name_inputs`).
+    :param show_outcome: whether the frames say how an attempt or a match ended: PASSED or
+        FAILED and why, or who wins. False for a program that says it in its own way: the
+        last frames are then those of play.
     :param attempt_countdown: the seconds a ``"countdown"`` start holds everything still.
     :raises ValueError: an argument is out of range, a bot is none this computer has, or a
         pack's file does not make a pack.
@@ -291,7 +294,8 @@ class SoccarEnv(gymnasium.Env):
                  scenario: str | None = None, scenario_order: str = "sequence",
                  attempt_start: str = "input", attempt_countdown: float = 3.0,
                  examples: str = "never",
-                 input_names: Mapping[str, str] | None = None) -> None:
+                 input_names: Mapping[str, str] | None = None,
+                 show_outcome: bool = True) -> None:
         if bot_wait_seconds is not None and (
                 isinstance(bot_wait_seconds, bool)
                 or not isinstance(bot_wait_seconds, (int, float)) or bot_wait_seconds < 0):
@@ -341,6 +345,9 @@ class SoccarEnv(gymnasium.Env):
         self._turns_pages, self._begin_is_held = False, False
         self._page_buttons_were = (True, True)
         self._turned_pages = False
+        if not isinstance(show_outcome, bool):
+            raise ValueError(f"show_outcome {show_outcome!r}: True or False")
+        self._shows_outcome = show_outcome
         self._input_names = dict(input_names or {})
         unknown = sorted(set(self._input_names) - set(INPUT_NAMES))
         if unknown or not all(isinstance(name, str) for name in self._input_names.values()):
@@ -396,6 +403,7 @@ class SoccarEnv(gymnasium.Env):
                                 (render_width, render_height) if render_mode else None,
                                 BOOST_PADS, self._car_bodies)
         self.name_inputs(self._input_names)
+        self._view.show_outcome(show_outcome)
 
     def reset(self, *, seed: int | None = None,
               options: dict[str, Any] | None = None) -> tuple[np.ndarray, dict[str, Any]]:
@@ -794,6 +802,7 @@ class SoccarEnv(gymnasium.Env):
             "ticks_per_step": self._ticks_per_step,
             "gl_renderer": self._view.gl_renderer,
             "camera": dataclasses.asdict(self._camera_settings),
+            "show_outcome": self._shows_outcome,
             "input_mode": self._input_mode.value,
             "controller": dataclasses.asdict(self._controller_settings),
         }

@@ -236,7 +236,7 @@ def test_the_tutorial_is_two_sequences_of_lessons_played_before_every_other_pack
     for scenario in controls.scenarios + rules.scenarios:
         # A lesson: words to read first, that fit their box, and name inputs there are.
         paragraphs = scenario.explanation.splitlines()
-        assert 2 <= len(paragraphs) <= 3 and len(scenario.explanation) <= 520, scenario.name
+        assert 1 <= len(paragraphs) <= 3 and len(scenario.explanation) <= 520, scenario.name
         assert "{" not in worded(scenario.explanation) + worded(scenario.instructions)
         assert len(worded(scenario.instructions, {
             name: "the right mouse button" for name in INPUT_NAMES})) <= 80, scenario.name

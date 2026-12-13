@@ -95,16 +95,21 @@ class Hud:
     inputs: tuple[str, ...] = ()
 
 
-def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hud:
-    """The display for the player of ``car`` in ``match``, which has ``boost``."""
+def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1),
+            shows_outcome: bool = True) -> Hud:
+    """The display for the player of ``car`` in ``match``, which has ``boost``.
+
+    :param shows_outcome: whether a match that has ended says who wins, and by what score.
+    """
     if match.overtime:
         clock = "+" + _minutes(match.overtime_ticks // TICKS_PER_SECOND)
     else:
         clock = _minutes(_whole_seconds(match.clock_ticks_left))
     banner, banner_team, caption = "", None, ""
     if match.phase is Phase.ENDED:
-        banner, banner_team = f"{match.winner.value.upper()} WINS", match.winner
-        caption = f"{match.score[Team.BLUE]} - {match.score[Team.ORANGE]}"
+        if shows_outcome:
+            banner, banner_team = f"{match.winner.value.upper()} WINS", match.winner
+            caption = f"{match.score[Team.BLUE]} - {match.score[Team.ORANGE]}"
     elif match.phase is Phase.GOAL:
         banner, banner_team = "GOAL!", match.last_goal
     elif match.phase is Phase.COUNTDOWN:
@@ -121,7 +126,8 @@ def hud_for(match: MatchState, boost: float, car: Car = Car(Team.BLUE, 1)) -> Hu
 
 def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
                      input_names: Mapping[str, str] | None = None, page: int = 0,
-                     page_keys: tuple[str, str] | None = None, example: bool = False) -> Hud:
+                     page_keys: tuple[str, str] | None = None, example: bool = False,
+                     shows_outcome: bool = True) -> Hud:
     """The display of an attempt at a scenario: its clock (the time left, or the time played
     when it has no limit), the rings passed, and in the middle the scenario's title and
     instructions until it starts, then PASSED or FAILED and why. A lesson, a scenario with an
@@ -138,6 +144,8 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
         and nothing about how the attempt starts.
     :param example: whether the scenario's example drives the car in this attempt: the last
         page then says that the key shows an example.
+    :param shows_outcome: whether an attempt that has ended says PASSED or FAILED and why;
+        if not, its display stays that of the attempt in play.
     """
     scenario = status.scenario
     instructions = worded(scenario.instructions, input_names)
@@ -149,7 +157,7 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
     if scenario.gates:
         label += f"  {status.gates_passed}/{len(scenario.gates)}"
     values = dict(scores=False, label=label, caption_size=30)
-    if status.outcome is not None:
+    if status.outcome is not None and shows_outcome:
         reason = _reason(status)
         if status.outcome == "passed":
             return Hud(0, 0, clock, boost, "PASSED", None, f"{reason}  {status.seconds:.2f} s",

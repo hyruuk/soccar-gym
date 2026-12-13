@@ -90,6 +90,9 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   `input_names={"jump": "A", "powerslide": "B", "boost": "X"}` says what holds each input,
   for the prompt and for the text (`env.name_inputs` after the env is made). The pages
   follow from the actions alone, so the attempt replays from its seed and actions.
+- For a program that says in its own way how an attempt ended: `show_outcome=False` leaves
+  PASSED or FAILED, and who wins a match, out of the frames. The last frames are those of
+  play; `info["scenario_outcome"]` and the reward say the outcome as before.
 - Ball cam looks at the ball and at nothing else, as in Rocket League. A scenario without a
   ball is seen on car cam, its rings too.
 - Examples to learn from: `reset(options={"demonstrate": True})` has the scenario's example

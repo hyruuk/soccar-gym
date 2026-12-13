@@ -55,6 +55,9 @@ def test_a_goal_and_the_winner_take_their_teams_color():
     advance(match, match.clock_ticks_left, ON_THE_GROUND)
     end = hud_for(match.state(), 0)
     assert (end.banner, end.banner_team, end.caption) == ("ORANGE WINS", Team.ORANGE, "0 - 1")
+    unsaid = hud_for(match.state(), 0, shows_outcome=False)
+    assert (unsaid.banner, unsaid.banner_team, unsaid.caption) == ("", None, "")
+    assert (unsaid.orange_score, unsaid.clock) == (end.orange_score, end.clock)
 
 
 def test_a_demolished_player_sees_when_their_car_comes_back():

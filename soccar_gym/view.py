@@ -64,6 +64,7 @@ class SoccarView:
         self._input_names: dict[str, str] = {}
         self._page_keys: tuple[str, str] | None = None
         self._page = 0
+        self._shows_outcome = True
         self._example = False
         self._held_ago: dict[str, float] = {}
         self._frame: np.ndarray | None = None
@@ -135,6 +136,12 @@ class SoccarView:
         if (next_key, previous_key) != self._page_keys:
             self._page_keys, self._frame = (next_key, previous_key), None
 
+    def show_outcome(self, is_shown: bool) -> None:
+        """Say, or not, how an attempt or a match ended on the frames after its end: PASSED
+        or FAILED and why, or who wins. Said unless this is called with False."""
+        if is_shown != self._shows_outcome:
+            self._shows_outcome, self._frame = is_shown, None
+
     def hide_pages(self) -> None:
         """Show a scenario's explanation whole again, in one box, with nothing under it."""
         if self._page_keys is not None:
@@ -189,7 +196,7 @@ class SoccarView:
             if self._snapshot.scenario is not None:
                 hud = scenario_hud_for(self._snapshot.scenario, self._snapshot.match, car.boost,
                                        self._input_names, self._page, self._page_keys,
-                                       self._example)
+                                       self._example, self._shows_outcome)
                 if self._example and self._snapshot.scenario.outcome is None:
                     # In a fixed order, so that a box does not jump about as others come.
                     order = ("reverse", "throttle", "boost", "powerslide", "jump", "left",
@@ -197,7 +204,7 @@ class SoccarView:
                     held = [name for name in order if name in self._held_ago]
                     hud = dataclasses.replace(hud, inputs=input_words(held, self._input_names))
             else:
-                hud = hud_for(self._snapshot.match, car.boost, self.car)
+                hud = hud_for(self._snapshot.match, car.boost, self.car, self._shows_outcome)
             if self._notice is not None:
                 hud = dataclasses.replace(hud, banner=self._notice.banner, banner_team=None,
                                           caption=self._notice.caption)
