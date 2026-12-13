@@ -42,10 +42,10 @@ _NEVER_SECONDS = 1e9
 #: goes to the later one. Two arenas given the same match part ways there unless their orders
 #: are the same, so every arena here is made with one order: the newest car first, which is
 #: the order a hash set of GCC's or Clang's library has when no two cars share a bucket (one
-#: arena in four of six cars, with GCC's). With Microsoft's library the search for the oldest
-#: car first, which a set of its own with no shared bucket would have, found no arena of four
-#: cars or more in 400 on GitHub's Windows machines; whether the newest first is found there
-#: is not known yet: the warning of a search that fails says what order the arenas had.
+#: arena in four of six cars, with GCC's). With Microsoft's library too, arenas of two, four
+#: and six cars with the newest first are found on GitHub's Windows machines, where a search
+#: for the oldest first found none of four cars or more in 400. The warning of a search that
+#: fails says what order the arenas had.
 _STEPS_NEWEST_CAR_FIRST = True
 #: The arenas made in search of one with that order, before one is taken as it comes: 30 ms
 #: of them where none is found.
