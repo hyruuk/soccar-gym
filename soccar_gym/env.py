@@ -20,7 +20,8 @@ from .bots import BOT_FAILURE_POLICIES, DEFAULT_BOT
 from .bots.registry import BotDescription, resolve
 from .bots.recorded import RecordedDriver
 from .camera import CameraSettings
-from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, Controls, ControllerSettings,
+from .controls import (ANALOG_HIGH, ANALOG_LOW, BUTTON_COUNT, NO_CONTROLS, Controls,
+                       ControllerSettings,
                        InputMode, Pad, buttons_from_action, controls_from_pad, pad_from_analog,
                        pad_from_buttons)
 from .lan.client import ClientStatus, LanClient
@@ -28,6 +29,7 @@ from .lan.protocol import TICKS_PER_STEP, ProtocolError, RoomStatus, ServerFrame
 from .match import (TEAMS, TICKS_PER_SECOND, Car, CarBody, Phase, Team, match_car_bodies,
                     match_cars)
 from .scenarios.files import Pack, find
+from .scenarios.model import INPUT_NAMES
 from .scenarios.rules import ATTEMPT_STARTS
 from .snapshot import Snapshot
 from .view import Notice, SoccarView
@@ -62,9 +64,14 @@ _CAR_SAMPLE_FIELDS = ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll", "
 LAN_SAMPLE_FIELDS = ("client", "room", "server_frame", "input_delay")
 #: What :meth:`SoccarEnv.sample` adds in an attempt at a scenario: the scenario (``PACK/NAME``),
 #: the attempt's outcome (``passed``, ``failed`` or "") and the mark that ended it, the seconds
-#: it has been live for, the gates passed, and the marks of the step, joined by spaces.
+#: it has been live for, the gates passed, the marks of the step, joined by spaces, and
+#: whether the scenario's example drives the car in this attempt.
 SCENARIO_SAMPLE_FIELDS = ("scenario", "scenario_outcome", "scenario_reason", "scenario_seconds",
-                          "scenario_gates", "scenario_events")
+                          "scenario_gates", "scenario_events", "scenario_example")
+#: How an env starts an attempt: as the attempt's rules do, or ``"pages"``.
+ENV_ATTEMPT_STARTS = ATTEMPT_STARTS + ("pages",)
+#: When an env plays a scenario's example by itself: ``"never"``, or ``"first"``.
+EXAMPLES = ("never", "first")
 #: What a LAN player sees before the first frame of a match comes, by the client's status.
 _NOTICES_WITHOUT_MATCH = {
     ClientStatus.JOINING: Notice("JOINING", "the match"),
@@ -167,6 +174,7 @@ class SoccarEnv(gymnasium.Env):
     attempt. ``reset(options={"attempt_start": ...})`` sets how that one attempt starts.
     ``reset(options={"demonstrate": True})`` has the scenario's example drive the player's car
     for that attempt, whatever actions ``step`` is given (:mod:`soccar_gym.scenarios.demos`),
+    with buttons alone where the action is buttons,
     and :meth:`step_with` plays a step with controls in place of an action. The observation ends with :data:`SCENARIO_VALUES` more values, its clock is the
     attempt's, ``info`` and :meth:`sample` say how the attempt goes
     (:data:`SCENARIO_SAMPLE_FIELDS`), and ``info["scenario_events"]`` lists the marks of the
@@ -246,7 +254,22 @@ class SoccarEnv(gymnasium.Env):
     :param scenario_order: ``"sequence"`` or ``"shuffle"``: the order of a pack's scenarios.
     :param attempt_start: how an attempt starts: ``"input"``, on the player's first action
         that is not neutral, everything still until then; ``"countdown"``, after
-        ``attempt_countdown`` seconds; or ``"now"``.
+        ``attempt_countdown`` seconds; ``"now"``; or ``"pages"``, for a player who reads the
+        frames and has the action's buttons and nothing else: the attempt waits, its
+        explanation is shown a paragraph at a time, a press of the jump button shows the next
+        one and past the last begins the attempt, and a press of the powerslide button shows
+        the one before. The car takes nothing until the jump button that began the attempt is
+        let go, so it does not jump.
+    :param examples: ``"never"``, or ``"first"``: the first time through the pack, each
+        scenario is played twice in a row, its example
+        (``reset(options={"demonstrate": True})``) and then the player's attempt. Of the
+        pack's n scenarios, ``reset(seed=s)`` plays number ``s // 2`` for s below 2n, the
+        example when s is even, and from 2n on number ``(s - 2n) % n``, the player's
+        attempts only. A seed says which, so an attempt replays from its seed and actions.
+        With ``attempt_start="pages"`` an example waits to be read, and the attempt after it
+        opens on the last page.
+    :param input_names: what holds each input for the player who reads the frames,
+        ``{"jump": "A", "boost": "X"}`` (:meth:`name_inputs`).
     :param attempt_countdown: the seconds a ``"countdown"`` start holds everything still.
     :raises ValueError: an argument is out of range, a bot is none this computer has, or a
         pack's file does not make a pack.
@@ -266,7 +289,9 @@ class SoccarEnv(gymnasium.Env):
                  bot_wait_seconds: float | None = None,
                  on_bot_failure: str = "raise",
                  scenario: str | None = None, scenario_order: str = "sequence",
-                 attempt_start: str = "input", attempt_countdown: float = 3.0) -> None:
+                 attempt_start: str = "input", attempt_countdown: float = 3.0,
+                 examples: str = "never",
+                 input_names: Mapping[str, str] | None = None) -> None:
         if bot_wait_seconds is not None and (
                 isinstance(bot_wait_seconds, bool)
                 or not isinstance(bot_wait_seconds, (int, float)) or bot_wait_seconds < 0):
@@ -307,6 +332,20 @@ class SoccarEnv(gymnasium.Env):
         self._scenario_order, self._attempt_start = scenario_order, attempt_start
         self._scenario_place = -1
         self._demo: Any = None
+        self._demo_taps: Any = None
+        if examples not in EXAMPLES:
+            raise ValueError(f"examples {examples!r}: one of {list(EXAMPLES)}")
+        self._examples = examples
+        # An attempt whose pages the buttons turn: whether it is one, the two buttons as
+        # they were at the last step, and whether the press that began it is still held.
+        self._turns_pages, self._begin_is_held = False, False
+        self._page_buttons_were = (True, True)
+        self._turned_pages = False
+        self._input_names = dict(input_names or {})
+        unknown = sorted(set(self._input_names) - set(INPUT_NAMES))
+        if unknown or not all(isinstance(name, str) for name in self._input_names.values()):
+            raise ValueError(f"input_names {input_names!r}: a name for any of "
+                             f"{sorted(INPUT_NAMES)}")
         if scenario is not None:
             if setup is not None:
                 raise ValueError("scenario: scenarios are played on this computer, not in a "
@@ -356,6 +395,7 @@ class SoccarEnv(gymnasium.Env):
         self._view = SoccarView(car, self._camera_settings,
                                 (render_width, render_height) if render_mode else None,
                                 BOOST_PADS, self._car_bodies)
+        self.name_inputs(self._input_names)
 
     def reset(self, *, seed: int | None = None,
               options: dict[str, Any] | None = None) -> tuple[np.ndarray, dict[str, Any]]:
@@ -369,31 +409,49 @@ class SoccarEnv(gymnasium.Env):
             self._view.show_notice(_NOTICES_WITHOUT_MATCH[ClientStatus.JOINING])
             return self._observation(), self._info()
         recorded = self._recorded_bots
+        was_read: bool | None = None
         if self._pack is not None:
             from .scenarios.attempt import attempt_simulation
             place = self._place_of_scenario(seed, options)
             start = (options or {}).get("attempt_start", self._attempt_start)
-            if start not in ATTEMPT_STARTS:
+            if start not in ENV_ATTEMPT_STARTS:
                 raise ValueError(f"options: attempt_start {start!r}: one of "
-                                 f"{list(ATTEMPT_STARTS)}")
-            scenario = self._pack.scenarios[self._scenario_index(place)]
+                                 f"{list(ENV_ATTEMPT_STARTS)}")
+            index, is_example, was_shown = self._attempt_at(place, options)
+            scenario = self._pack.scenarios[index]
             clients, bots, self._demo = (PLAYER,), self._chosen_bots, None
-            if (options or {}).get("demonstrate"):
+            from .scenarios.demos import BotAtTheWheel, Taps, driver_for
+            if (options or {}).get("demonstrate", is_example):
                 # The scenario's example has the player's car, from the scenario's start.
-                from .scenarios.demos import BotAtTheWheel, driver_for
                 self._demo = driver_for(scenario)
                 if self._demo is None:
                     raise ValueError(f"options: demonstrate: scenario {scenario.name} has no "
                                      f"example")
-                start = "now"
+                # An example begins by itself, or when its pages are read.
+                start = "pages" if start == "pages" and not isinstance(
+                    self._demo, BotAtTheWheel) else "now"
+                # With buttons for an action, the example has buttons too: what it shows is
+                # what the player can give.
+                self._demo_taps = Taps() if self._input_mode is InputMode.DIGITAL else None
                 if isinstance(self._demo, BotAtTheWheel):
                     clients, bots = (), {**(bots or {}), PLAYER: self._demo.bot}
             if self._simulation is not None:
                 self._simulation.close()
             self._scenario_place = place
+            self._turns_pages, self._begin_is_held = start == "pages", False
+            # A button held over from the attempt before turns no page.
+            self._page_buttons_were = (True, True)
+            if self._turns_pages:
+                self._view.show_pages(self._input_names.get("jump") or "jump",
+                                      self._input_names.get("powerslide") or "powerslide")
+            elif self._turned_pages:
+                self._view.hide_pages()
+            self._turned_pages = self._turns_pages
+            if self._turns_pages:
+                was_read = was_shown and self._demo is None
             self._simulation = attempt_simulation(
                 scenario, self._team_size, self._ticks_per_step, clients, self.np_random,
-                self._car_bodies, bots, start,
+                self._car_bodies, bots, "input" if self._turns_pages else start,
                 self._countdown_ticks, self._bot_wait_seconds, self._on_bot_failure, recorded)
         else:
             from .simulation import MatchSimulation
@@ -412,8 +470,9 @@ class SoccarEnv(gymnasium.Env):
                 # step: 0.7 s that a match played at its own speed would stop for.
                 self._simulation.warm_up()
         self._snapshot = self._simulation.snapshot()
-        # An example's frames name what its driver holds.
-        self._view.start(self._snapshot, example=self._demo is not None)
+        # An example's frames name what its driver holds. Pages that the buttons turn open
+        # where the seed says, whatever was played before: on the last one after an example.
+        self._view.start(self._snapshot, example=self._demo is not None, was_read=was_read)
         return self._observation(), self._info()
 
     def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
@@ -422,11 +481,35 @@ class SoccarEnv(gymnasium.Env):
         self._check_it_can_step()
         pad = self._pad(action)
         self._view.press_ball_cam(pad.ball_cam)
+        if self._turns_pages and self._pages_take(pad):
+            return self._step_with(NO_CONTROLS)
         if self._demo is not None:
             # A demonstration: the example drives, and the action's ball cam button looks on.
-            return self._step_with(None if self._player_is_a_bots
-                                   else self._demo.controls(self._snapshot))
+            if self._player_is_a_bots:
+                return self._step_with(None)
+            controls = self._demo.controls(self._snapshot)
+            if self._demo_taps is not None:
+                controls = controls_from_pad(pad_from_buttons(self._demo_taps.action(controls)),
+                                             self._controller_settings)
+            return self._step_with(controls)
         return self._step_with(controls_from_pad(pad, self._controller_settings))
+
+    def _pages_take(self, pad: Pad) -> bool:
+        """Turn the pages of an attempt that waits by ``pad``'s jump and powerslide buttons,
+        a press each, and begin it past the last page; whether the car is to take nothing
+        this step: while the attempt waits, and until the jump button that began it is let go.
+        """
+        jump_was, powerslide_was = self._page_buttons_were
+        self._page_buttons_were = (pad.jump, pad.powerslide)
+        if not self._snapshot.scenario.waiting:
+            self._begin_is_held = self._begin_is_held and pad.jump
+            return self._begin_is_held
+        if pad.jump and not jump_was and not self._view.turn_page(1):
+            self._begin_is_held = True
+            self.begin()
+        elif pad.powerslide and not powerslide_was:
+            self._view.turn_page(-1)
+        return True
 
     def step_with(self, controls: Controls) -> tuple[np.ndarray, float, bool, bool,
                                                     dict[str, Any]]:
@@ -515,7 +598,10 @@ class SoccarEnv(gymnasium.Env):
         "steer": "the left stick"}``: a scenario's text that names an input in braces,
         "Hold {boost}", then shows it by that, and by
         :data:`~soccar_gym.scenarios.model.INPUT_NAMES` for an input left out. The play
-        window says so from its bindings."""
+        window says so from its bindings. An attempt whose pages the buttons turn
+        (``attempt_start="pages"``) names the jump and powerslide buttons by them from its
+        next ``reset``."""
+        self._input_names = dict(names)
         self._view.name_inputs(names)
 
     def sample(self) -> dict[str, Any]:
@@ -547,8 +633,8 @@ class SoccarEnv(gymnasium.Env):
         """Refuse scenario arguments that are out of range, and a pack this match cannot play."""
         if order not in SCENARIO_ORDERS:
             raise ValueError(f"scenario_order {order!r}: one of {list(SCENARIO_ORDERS)}")
-        if start not in ATTEMPT_STARTS:
-            raise ValueError(f"attempt_start {start!r}: one of {list(ATTEMPT_STARTS)}")
+        if start not in ENV_ATTEMPT_STARTS:
+            raise ValueError(f"attempt_start {start!r}: one of {list(ENV_ATTEMPT_STARTS)}")
         if (isinstance(countdown, bool) or not isinstance(countdown, (int, float))
                 or round(countdown * TICKS_PER_SECOND) < 1):
             raise ValueError(f"attempt_countdown {countdown!r}: a positive number of seconds, "
@@ -581,6 +667,18 @@ class SoccarEnv(gymnasium.Env):
                         if self._scenario_index(place) == index)
         return self._scenario_place + 1 if seed is None else seed
 
+    def _attempt_at(self, place: int, options: dict[str, Any] | None) -> tuple[int, bool, bool]:
+        """What is played at ``place``: the scenario's number in the pack, whether it is the
+        scenario's example, and whether its example was played just before."""
+        count = 1 if self._only_scenario is not None else len(self._pack.scenarios)
+        if self._examples == "never" or (options or {}).get("scenario") is not None:
+            return self._scenario_index(place), False, False
+        if place >= 2 * count:
+            return self._scenario_index(place - count), False, False
+        index = self._scenario_index(place // 2)
+        has_example = self._pack.scenarios[index].demo is not None
+        return index, has_example and place % 2 == 0, has_example and place % 2 == 1
+
     def _scenario_index(self, place: int) -> int:
         """The scenario played at ``place`` in the order of the pack's scenarios."""
         count = len(self._pack.scenarios)
@@ -597,7 +695,8 @@ class SoccarEnv(gymnasium.Env):
         return {"scenario": f"{self._pack.name}/{status.scenario.name}",
                 "scenario_outcome": status.outcome or "", "scenario_reason": status.reason,
                 "scenario_seconds": status.seconds, "scenario_gates": status.gates_passed,
-                "scenario_events": " ".join(status.events)}
+                "scenario_events": " ".join(status.events),
+                "scenario_example": self._demo is not None}
 
     def replay_from(self, records: Sequence[bytes]) -> None:
         """Have a LAN match's steps show ``records``, in order, in place of what comes over the
@@ -707,6 +806,7 @@ class SoccarEnv(gymnasium.Env):
                 "only": (None if self._only_scenario is None
                          else self._pack.scenarios[self._only_scenario].name),
                 "order": self._scenario_order, "attempt_start": self._attempt_start,
+                "examples": self._examples,
                 "attempt_countdown": self._countdown_ticks / TICKS_PER_SECOND}
         if self._lan is not None:
             provenance |= {

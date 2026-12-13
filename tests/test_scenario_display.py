@@ -10,7 +10,7 @@ import pytest
 from soccar_gym.arena_geometry import (HOMEMADE_ARENA_FOLDER, collision_mesh_files,
                                        read_collision_mesh_file)
 from soccar_gym.camera import CameraSettings
-from soccar_gym.controls import NO_CONTROLS, Controls
+from soccar_gym.controls import NO_CONTROLS, Button, Controls
 from soccar_gym.engine import SoccarArena
 from soccar_gym.env import SoccarEnv
 from soccar_gym.hud import (FAILED, PASSED, HudPainter, held_inputs, hud_for, input_words,
@@ -172,6 +172,121 @@ def test_an_attempt_that_waits_can_be_begun_without_an_input():
     match.reset(seed=0)
     match.begin()
     assert match.step(match.action_space.sample() * 0)[4]["phase"] == "countdown"
+
+
+def _buttons(*pressed):
+    action = np.zeros(len(Button), np.int8)
+    action[list(pressed)] = 1
+    return action
+
+
+def test_an_env_turns_the_pages_with_the_jump_and_powerslide_buttons_and_the_car_does_not_jump():
+    """For a player who has the action's buttons and nothing else."""
+    names = {"jump": "A", "powerslide": "B"}
+    env = SoccarEnv(scenario="tutorial-controls/boost", attempt_start="pages", input_names=names)
+    hint = lambda: env._view.contents()[1].hint                           # noqa: E731
+    played = []
+
+    def step(*pressed):
+        played.append(_buttons(*pressed))
+        return env.step(played[-1])
+
+    env.reset(seed=0)
+    assert hint() == "1/3   ·   Press A to continue"
+    step(Button.JUMP)                           # Held from before the attempt: no press.
+    assert hint() == "1/3   ·   Press A to continue"
+    for _ in range(5):                          # The car's controls do not start it.
+        step(Button.THROTTLE, Button.BOOST)
+    assert env.snapshot.scenario.waiting
+    step(Button.JUMP), step(Button.JUMP), step()                          # One press, one page.
+    assert hint() == "2/3   ·   Press A to continue   ·   B: previous page"
+    step(Button.POWERSLIDE), step()
+    assert hint() == "1/3   ·   Press A to continue"
+    step(Button.JUMP), step(), step(Button.JUMP), step()
+    assert hint() == "3/3   ·   Press A to begin   ·   B: previous page"
+    assert step(Button.JUMP)[4]["phase"] == "play"                        # Past the last page.
+    # The press that began it is not the car's, nor is anything else until it is let go.
+    for _ in range(10):
+        step(Button.JUMP, Button.THROTTLE, Button.BOOST)
+    car = env.snapshot.car(PLAYER)
+    assert car.is_on_ground and np.abs(car.velocity).max() < 1.0  # It settles on its wheels.
+    step()
+    terminated = False
+    while not terminated:
+        _, reward, terminated, _, info = step(Button.THROTTLE, Button.BOOST)
+    assert (reward, info["scenario_reason"], info["scenario_example"]) == (1.0, "supersonic", False)
+    # The actions are all there is to it: the attempt is the same again from them.
+    again = SoccarEnv(scenario="tutorial-controls/boost", attempt_start="pages")
+    again.reset(seed=0)
+    assert again._view.contents()[1].hint == "1/3   ·   Press jump to continue"
+    for action in played:
+        last = again.step(action)
+    assert last[2] and again.sample() == env.sample()
+    # For one attempt, then as the env starts them: the whole text and no key.
+    plain = SoccarEnv(scenario="tutorial-controls/boost")
+    plain.reset(seed=0, options={"attempt_start": "pages"})
+    assert plain._view.contents()[1].hint == "1/3   ·   Press jump to continue"
+    plain.reset(seed=0)
+    assert not plain._view.contents()[1].hint and len(plain._view.contents()[1].text) == 3
+    with pytest.raises(ValueError, match="attempt_start 'page': one of"):
+        SoccarEnv(scenario="basics", attempt_start="page")
+    with pytest.raises(ValueError, match="input_names"):
+        SoccarEnv(input_names={"turbo": "X"})
+
+
+def test_an_env_plays_each_scenarios_example_before_the_players_first_attempt_at_it():
+    """By the seed, and by nothing the env played before: an attempt replays from its seed."""
+    make = lambda: SoccarEnv(scenario="tutorial-controls", attempt_start="pages",   # noqa: E731
+                             examples="first", input_names={"jump": "A", "powerslide": "B"})
+    env = make()
+    assert env.provenance()["scenarios"]["examples"] == "first"
+    count, nothing = len(env.pack.scenarios), _buttons()
+    hint = lambda of: of._view.contents()[1].hint                         # noqa: E731
+
+    def begin():
+        while env.snapshot.scenario.waiting:
+            env.step(_buttons(Button.JUMP)), env.step(nothing)
+
+    _, info = env.reset(seed=0)
+    assert info["scenario_example"] and env.snapshot.scenario.waiting      # It waits to be read.
+    assert hint(env) == "1/2   ·   Press A to continue"
+    env.turn_page(1)
+    assert hint(env) == "2/2   ·   Press A to see an example   ·   B: previous page"
+    begin()
+    terminated = False
+    while not terminated:                       # The example drives: the player gives nothing.
+        _, reward, terminated, _, info = env.step(nothing)
+    assert (reward, info["scenario_outcome"], info["scenario_example"]) == (1.0, "passed", True)
+    # The seed after it is the player's attempt at the same scenario, open where its text ends.
+    _, info = env.reset(seed=1)
+    assert (info["scenario"], info["scenario_example"]) == ("tutorial-controls/drive", False)
+    assert hint(env) == "2/2   ·   Press A to begin   ·   B: previous page"
+    begin()
+    assert not env.step(nothing)[2] and env.sample()["blue1_returned_throttle"] == 0.0
+    # An env that has played nothing gives the same for the same seed.
+    fresh = make()
+    assert fresh.reset(seed=1)[1]["scenario_example"] is False
+    assert hint(fresh) == "2/2   ·   Press A to begin   ·   B: previous page"
+    names = [scenario.name for scenario in env.pack.scenarios]
+    played = [(fresh.reset(seed=seed)[1]["scenario"].split("/")[1],
+               fresh.sample()["scenario_example"]) for seed in range(3 * count)]
+    # Each scenario's example and then the player's attempt, then the pack again without.
+    assert played[:2 * count] == [(name, example) for name in names for example in (True, False)]
+    assert played[2 * count:] == [(name, False) for name in names]
+    assert hint(fresh).startswith("1/")                                    # Not after an example.
+    # Asked for or refused by name, whatever the seed.
+    assert env.reset(seed=1, options={"demonstrate": True})[1]["scenario_example"] is True
+    assert env.reset(seed=0, options={"demonstrate": False})[1]["scenario_example"] is False
+    assert env.reset(seed=0, options={"scenario": "jump"})[1] == {
+        **env._info(), "scenario": "tutorial-controls/jump", "scenario_example": False}
+    # Without pages an example begins by itself; a scenario without one is the player's.
+    now = SoccarEnv(scenario="basics/jump", examples="first")
+    assert now.reset(seed=0)[1]["scenario_example"] and not now.snapshot.scenario.waiting
+    assert [now.reset(seed=seed)[1]["scenario_example"] for seed in (1, 2, 3)] == [False] * 3
+    free = SoccarEnv(scenario="free-play", examples="first")
+    assert free.reset(seed=0)[1]["scenario_example"] is False
+    with pytest.raises(ValueError, match="examples 'always': one of"):
+        SoccarEnv(scenario="basics", examples="always")
 
 
 def test_a_scenarios_text_names_inputs_there_are():

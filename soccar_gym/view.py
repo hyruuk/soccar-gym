@@ -90,12 +90,15 @@ class SoccarView:
         return self._ball_cam
 
     def start(self, snapshot: Snapshot, notice: Notice | None = None,
-              example: bool = False) -> None:
+              example: bool = False, was_read: bool | None = None) -> None:
         """Settle the camera behind the car at a match's first snapshot: on ball cam, unless
         it is an attempt at a scenario that starts on car cam.
 
         :param example: whether the frames name what the car is held with, as it plays: an
             example's inputs, for whoever watches it to learn them.
+        :param was_read: whether the scenario's explanation opens on its last page, as read
+            already, or on its first; None, the default: on its last if the scenario is the
+            one this view showed before.
         """
         self._example, self._held_ago = example, {}
         # A scenario that is played again opens on its last page: it was read, and what
@@ -103,6 +106,8 @@ class SoccarView:
         again = (self._snapshot is not None and None not in (self._snapshot.scenario,
                                                              snapshot.scenario)
                  and self._snapshot.scenario.scenario == snapshot.scenario.scenario)
+        if was_read is not None:
+            again = was_read
         self._page = max(_pages(snapshot) - 1, 0) if again else 0
         self._ball_cam = snapshot.scenario is None or snapshot.scenario.scenario.ball_cam
         self._ball_cam_held = False
@@ -129,6 +134,11 @@ class SoccarView:
         who then turns them with :meth:`turn_page`."""
         if (next_key, previous_key) != self._page_keys:
             self._page_keys, self._frame = (next_key, previous_key), None
+
+    def hide_pages(self) -> None:
+        """Show a scenario's explanation whole again, in one box, with nothing under it."""
+        if self._page_keys is not None:
+            self._page_keys, self._frame = None, None
 
     def turn_page(self, step: int) -> bool:
         """Show the explanation's page ``step`` after this one (before it, below zero);
@@ -178,7 +188,8 @@ class SoccarView:
             car = self._snapshot.car(self.car)
             if self._snapshot.scenario is not None:
                 hud = scenario_hud_for(self._snapshot.scenario, self._snapshot.match, car.boost,
-                                       self._input_names, self._page, self._page_keys)
+                                       self._input_names, self._page, self._page_keys,
+                                       self._example)
                 if self._example and self._snapshot.scenario.outcome is None:
                     # In a fixed order, so that a box does not jump about as others come.
                     order = ("reverse", "throttle", "boost", "powerslide", "jump", "left",

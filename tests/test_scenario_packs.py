@@ -5,17 +5,18 @@ import dataclasses
 import math
 import re
 
+import numpy as np
 import pytest
 from scripted import (Aerial, Carry, DriftTurn, DriveAtBall, FrontFlip, HalfFlip, Hop,
                       JumpOffTheRoof, Pilot, SpeedFlip, Straight, Wavedash, fly)
 
 from soccar_gym.env import SoccarEnv
-from soccar_gym.scenarios.demos import (AerialShot, BotAtTheWheel, Demonstration, Recorded,
-                                        analog_action,
+from soccar_gym.scenarios.demos import (TRIGGER_TAP_STEPS, AerialShot, BotAtTheWheel,
+                                        Demonstration, Recorded, Taps, analog_action,
                                         controls_array, driver_for, make_driver, read_take,
                                         write_takes)
 
-from soccar_gym.controls import NO_CONTROLS
+from soccar_gym.controls import NO_CONTROLS, Button, Controls
 from soccar_gym.scenarios import PLAYER
 from soccar_gym.scenarios.attempt import attempt_simulation
 from soccar_gym.scenarios.files import (BUILT_IN_FOLDER, TEACHING_ORDER, TUTORIAL,
@@ -88,6 +89,44 @@ def test_the_demonstrations_pass_through_the_envs_analog_actions_too(pack):
         assert (info["scenario"], reward) == (f"{pack}/{scenario.name}", 1.0), \
             info["scenario_reason"]
     assert env.action_space.contains(analog_action(driver.controls(env.snapshot)))
+
+
+@pytest.mark.parametrize("pack", ["tutorial-controls", "tutorial-rules", "basics", "mechanics",
+                                  "aerial-shots"])
+def test_an_env_of_buttons_plays_every_example_with_buttons_and_the_example_passes(pack):
+    """A player who has the 12 buttons and nothing else is shown what buttons can do."""
+    env = SoccarEnv(scenario=pack)                              # digital
+    nothing = env.action_space.sample() * 0
+    for place, scenario in enumerate(env.pack.scenarios):
+        env.reset(seed=place, options={"demonstrate": True})
+        terminated, held = False, set()
+        while not terminated:
+            _, _, terminated, _, info = env.step(nothing)
+            sample = env.sample()
+            held |= {sample[f"blue1_returned_{axis}"]
+                     for axis in ("throttle", "steer", "pitch", "yaw", "roll")}
+        assert info["scenario_outcome"] == "passed", (scenario.name, info["scenario_reason"])
+        assert held <= {0.0, 1.0, -1.0}, scenario.name
+
+
+def test_taps_hold_a_button_for_the_part_of_the_time_a_driver_asks_of_its_travel():
+    taps = Taps()
+    actions = np.array([taps.action(Controls(throttle=0.3, steer=-0.25, pitch=1.0, roll=0.0))
+                        for _ in range(120)])
+    assert set(np.unique(actions)) == {0, 1}
+    held = actions.mean(axis=0)
+    assert abs(held[Button.THROTTLE] - 0.3) < 0.03 and held[Button.REVERSE] == 0
+    assert abs(held[Button.STICK_LEFT] - 0.25) < 0.02 and held[Button.STICK_RIGHT] == 0
+    assert held[Button.STICK_DOWN] == 1 and held[Button.STICK_UP] == 0
+    assert held[Button.AIR_ROLL_LEFT] == held[Button.AIR_ROLL_RIGHT] == 0
+    # A trigger's tap is TRIGGER_TAP_STEPS steps at least, held or let go.
+    throttle = actions[:, Button.THROTTLE]
+    changes = np.flatnonzero(np.diff(throttle)) + 1
+    assert np.diff(changes).min() >= TRIGGER_TAP_STEPS
+    # The buttons and the rest go through as they are.
+    action = Taps().action(Controls(jump=True, boost=True, handbrake=True, roll=-1.0))
+    assert [Button(i).name for i in np.flatnonzero(action)] == [
+        "JUMP", "BOOST", "POWERSLIDE", "AIR_ROLL_LEFT"]
 
 
 def test_an_env_steps_with_a_demonstrations_controls_whatever_its_input_mode():

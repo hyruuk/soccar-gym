@@ -73,7 +73,8 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   seed. The same arguments, seed, options and actions give the same attempt, in another
   process too.
 - `attempt_start`: `"input"` (the default: everything holds still until the first action that
-  is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`;
+  is not neutral), `"countdown"` (after `attempt_countdown` seconds), `"now"` or `"pages"`
+  (below);
   `reset(options={"attempt_start": "now"})` sets it for one episode. `env.begin()` starts an
   attempt that waits without an action. It is no action, so an attempt started that way
   replays from the step its samples show as its first live one.
@@ -81,11 +82,30 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   explanation a paragraph at a time, with "Press A to continue" under it ("Press A to begin"
   on the last page), `env.turn_page(1)` and `env.turn_page(-1)` turn the pages, and the
   window calls `env.begin()` past the last one, giving the car nothing until then.
+- For a player who has the action's buttons and nothing else, as in an experiment that maps
+  its own keys to them: `attempt_start="pages"` has the env do the same by itself. The
+  attempt waits, a press of the jump button shows the next page and begins the attempt past
+  the last one, and a press of the powerslide button shows the page before. The car takes
+  nothing until the jump button that began the attempt is let go, so it does not jump.
+  `input_names={"jump": "A", "powerslide": "B", "boost": "X"}` says what holds each input,
+  for the prompt and for the text (`env.name_inputs` after the env is made). The pages
+  follow from the actions alone, so the attempt replays from its seed and actions.
 - Ball cam looks at the ball and at nothing else, as in Rocket League. A scenario without a
   ball is seen on car cam, its rings too.
 - Examples to learn from: `reset(options={"demonstrate": True})` has the scenario's example
   drive the player's car for that attempt, whatever actions `step` is then given; the
-  controls it gave are in `sample()` (`blue1_returned_*`). Or drive it yourself:
+  controls it gave are in `sample()` (`blue1_returned_*`). In an env of buttons
+  (`input_mode="digital"`, the default) the example has buttons too: where its driver asks
+  for part of a trigger's or the stick's travel it taps (`Taps`, `soccar_gym.scenarios.demos`),
+  so what it shows is what the player can give, and every example of soccar-gym's packs
+  passes its scenario that way. `examples="first"` has the env play each scenario's example
+  by itself, the first time through the pack: of the pack's n scenarios, `reset(seed=s)`
+  plays number `s // 2` for s below 2n, its example when s is even and the player's attempt
+  when s is odd, and from 2n on number `(s - 2n) % n`, attempts only. The seed says which,
+  so an attempt replays from its seed and actions. With `attempt_start="pages"` the example
+  waits to be read too, its last page says "Press A to see an example", and the attempt
+  after it opens on the last page. `info["scenario_example"]` says whether the example drives.
+  Or drive it yourself:
   `driver_for(scenario)` (`soccar_gym.scenarios.demos`) gives the example as a driver, asked
   once a step for the car's controls from `env.unwrapped.snapshot` (not `beast`, which reads
   the match as bots do). `env.unwrapped.step_with(controls)` plays a step with them, and
@@ -108,8 +128,8 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   gates left (zeros without gates). Its clock is the attempt's. The layout stays that of
   `team_size`; a car the scenario leaves out is held out of play, as a demolished one.
 - `info` and `sample()` gain `scenario` (`PACK/NAME`), `scenario_outcome` (`passed`, `failed`
-  or `""`), `scenario_reason` (the mark that ended it), `scenario_seconds`, `scenario_gates`
-  and `scenario_events`. `provenance()` holds the pack's name and its file's SHA-256.
+  or `""`), `scenario_reason` (the mark that ended it), `scenario_seconds`, `scenario_gates`,
+  `scenario_events` and `scenario_example`. `provenance()` holds the pack's name and its file's SHA-256.
 - Scenarios play on this computer only: not in a LAN match.
 
 ### Programs

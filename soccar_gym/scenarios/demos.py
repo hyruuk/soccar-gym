@@ -31,7 +31,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from ..controls import Controls
+from ..controls import Button, Controls
 from .model import PLAYER, Scenario
 
 _GRAVITY, _BOOST = 650.0, 991.67
@@ -596,6 +596,72 @@ def analog_action(controls: Controls) -> np.ndarray:
     return np.array([max(controls.throttle, 0.0), max(-controls.throttle, 0.0), stick_x,
                      controls.pitch, controls.jump, controls.boost, controls.handbrake, 0.0,
                      controls.roll < -0.5, controls.roll > 0.5], np.float32)
+
+
+def digital_action(controls: Controls) -> np.ndarray:
+    """``controls`` as a digital action of the env, its 12 buttons: a trigger or a side of the
+    stick is held from half its travel, and then counts as pushed all the way.
+    :class:`Taps` gives a driver's controls step after step this way."""
+    stick_x = controls.steer if controls.steer else controls.yaw
+    pressed = np.zeros(len(Button), np.int8)
+    for button, held in (
+            (Button.THROTTLE, controls.throttle > 0.5), (Button.REVERSE, controls.throttle < -0.5),
+            (Button.STICK_LEFT, stick_x < -0.5), (Button.STICK_RIGHT, stick_x > 0.5),
+            (Button.STICK_UP, controls.pitch < -0.5), (Button.STICK_DOWN, controls.pitch > 0.5),
+            (Button.JUMP, controls.jump), (Button.BOOST, controls.boost),
+            (Button.POWERSLIDE, controls.handbrake),
+            (Button.AIR_ROLL_LEFT, controls.roll < -0.5),
+            (Button.AIR_ROLL_RIGHT, controls.roll > 0.5)):
+        pressed[button] = held
+    return pressed
+
+
+#: The steps a button of :class:`Taps` stays as it is, at least: the stick's sides and the
+#: air roll, and the triggers. A car at rest does not set off on a throttle of one step, so
+#: the triggers' taps are longer. Every example of soccar-gym's packs passes its scenario
+#: with these.
+STICK_TAP_STEPS, TRIGGER_TAP_STEPS = 2, 3
+
+
+class Taps:
+    """Gives a driver's controls with buttons alone, as a player on a keyboard has them: where
+    the driver asks for a part of a trigger's or the stick's travel, it taps, so that the
+    button is held for that part of the time. Each of the throttle, the stick's two axes and
+    the roll keeps the count of what it was asked for and what it gave, and holds its button
+    while it owes half a step or more. One per attempt.
+    """
+
+    def __init__(self) -> None:
+        self._owed = dict.fromkeys(("throttle", "stick_x", "stick_y", "roll"), 0.0)
+        self._held = dict.fromkeys(self._owed, 0.0)
+        self._asked = dict.fromkeys(self._owed, 0.0)
+        self._shortest = (dict.fromkeys(self._owed, STICK_TAP_STEPS)
+                          | {"throttle": TRIGGER_TAP_STEPS})
+        self._for = dict(self._shortest)
+
+    def _tap(self, axis: str, asked: float) -> float:
+        """What ``axis`` holds this step, -1, 0 or 1, asked for ``asked`` of its travel."""
+        if asked * self._asked[axis] <= 0:
+            self._owed[axis] = 0.0              # Another way, or nothing: the count starts over.
+        self._asked[axis] = asked
+        way = float(np.sign(asked))
+        # What it owes is counted the way it is asked: below zero, it has held for too long.
+        owed = self._owed[axis] + abs(asked)
+        wants = way if owed >= 0.5 else 0.0
+        if wants != self._held[axis] and self._for[axis] >= self._shortest[axis]:
+            self._held[axis], self._for[axis] = wants, 0
+        self._for[axis] += 1
+        self._owed[axis] = owed - (self._held[axis] == way != 0.0)
+        return self._held[axis]
+
+    def action(self, controls: Controls) -> np.ndarray:
+        """``controls`` for this step as a digital action of the env, its 12 buttons."""
+        stick_x = controls.steer if controls.steer else controls.yaw
+        return digital_action(Controls(
+            throttle=self._tap("throttle", controls.throttle),
+            steer=self._tap("stick_x", stick_x), pitch=self._tap("stick_y", controls.pitch),
+            roll=self._tap("roll", controls.roll), jump=controls.jump, boost=controls.boost,
+            handbrake=controls.handbrake))
 
 
 #: A recording's columns: a step's :class:`~soccar_gym.controls.Controls`, in this order.
