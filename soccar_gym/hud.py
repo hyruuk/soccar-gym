@@ -46,6 +46,8 @@ REASONS = {"goal": "Goal", "conceded": "Goal conceded", "touch": "Touched the ba
            "reverse": "Drove backward", "supersonic": "Supersonic", "drift": "Drifted",
            "double_jump": "Double jump", "dodge": "Flipped", "full_boost": "Boost full",
            "demolition": "Demolished"}
+#: What an attempt that waits for the player says, low on the screen.
+START_PROMPT = "Press {any} to begin"
 #: An axis of a car's controls counts as held past this.
 HELD = 0.3
 #: A lesson's words: their box, and how wide a line of them gets, of the frame's width.
@@ -152,8 +154,10 @@ def scenario_hud_for(status: ScenarioStatus, match: MatchState, boost: float,
         if match.phase_ticks_left > 0:
             return Hud(0, 0, clock, boost, str(_whole_seconds(match.phase_ticks_left)), None,
                        instructions, text=text, **values)
+        # It waits for the player: any key starts it.
         return Hud(0, 0, clock, boost, scenario.title or scenario.name, None,
-                   instructions, banner_size=64, text=text, **values)
+                   instructions, banner_size=64, text=text,
+                   hint=worded(START_PROMPT, input_names), **values)
     return Hud(0, 0, clock, boost, hint=instructions if scenario.explanation else "", **values)
 
 

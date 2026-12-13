@@ -82,6 +82,13 @@ class ScenarioRules:
                               self.reason, self.ticks_since_go,
                               self.clock_ticks_left if limited else None, self.gates_passed)
 
+    def begin(self) -> None:
+        """Start an attempt that waits for the player's first input, as that input does: for
+        a player who pressed something that is not one of the car's controls. It changes
+        nothing in an attempt that counts down, is live or is over."""
+        if self.phase is Phase.COUNTDOWN and self._start == "input":
+            self.phase = Phase.PLAY
+
     def tick(self, events: TickEvents = TickEvents()) -> ArenaChanges:
         """Advance one tick on what happened in it.
 

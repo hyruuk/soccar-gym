@@ -67,8 +67,8 @@ def test_the_tutorial_comes_first_and_holds_its_two_sequences():
     choose(menu, "Tutorial")
     assert menu.view().title == "TUTORIAL"
     assert [(row.label, row.value) for row in menu.view().rows] == [
-        ("Controls", "1/10 passed"), ("The rules of the game", "0/7 passed"), ("Back", "")]
-    choose(menu, "The rules of the game")
+        ("Controls", "1/10 passed"), ("Rules", "0/7 passed"), ("Back", "")]
+    choose(menu, "Rules")
     labels = [row.label for row in menu.view().rows]
     assert labels[5:] == ["Or start at one of them:", "Score", "Defend", "Kickoff", "The walls",
                           "Boost pads", "Demolition", "The clock", "Back"]
@@ -240,7 +240,7 @@ def test_list_scenarios_prints_every_pack_and_scenario(capsys):
     printed = capsys.readouterr().out
     assert printed.startswith("tutorial-controls: Controls. Tutorial, part 1")
     # An input a lesson names in braces is printed by its own name.
-    assert "  tutorial-controls/boost: Hold the boost button until the car is supersonic\n" \
+    assert "  tutorial-controls/boost: Hold the boost button until you see the two trails\n" \
         in printed
     assert printed.index("tutorial-rules: ") < printed.index("basics: Basics. ")
     assert "  basics/save: Keep the ball out of your goal\n" in printed
@@ -315,6 +315,10 @@ _WINDOW = textwrap.dedent("""
     held.clear()
     frames(2)
     told["after_r"] = (scenario(), window._env.sample()["phase"])
+    press(pygame.K_x)
+    told["any_key"] = window._env.sample()["phase"]
+    press(pygame.K_r)
+    told["r_after_any_key"] = window._env.sample()["phase"]
 
     def push(button):
         pygame.event.post(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, button=button))
@@ -392,6 +396,8 @@ def test_the_window_plays_a_run_and_its_keys_start_over_and_step(tmp_path):
     assert (told["after_n"], told["after_p"]) == ("basics/slalom", "basics/rolling-ball")
     assert told["live"] == ["play", ""]
     assert told["after_r"] == ["basics/rolling-ball", "countdown"]
+    # Any key starts an attempt that waits, one that is not the car's too; R is training's.
+    assert (told["any_key"], told["r_after_any_key"]) == ("play", "countdown")
     # A controller: the D-pad's down starts the attempt over, its up shows the example, and
     # with one plugged in the footer names its buttons.
     assert told["pad_footer"] == "2 of 10   ·   D-pad down again   ·   right next   ·   left " \

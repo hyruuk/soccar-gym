@@ -23,8 +23,10 @@ players drive), ``--team-size`` and ``--seconds`` set. ``--team-size``, ``--seco
 
 With ``--scenario`` (or Training in the menu), the window plays attempts at scenarios
 (:mod:`soccar_gym.scenarios`): PACK is a pack's name or its ``.toml`` file, and PACK/SCENARIO
-one scenario of it; ``--list-scenarios`` lists them. An attempt starts on the first input after
-everything was let go of (``--attempt-start``), and a moment after it ends the next one starts: by default the next
+one scenario of it; ``--list-scenarios`` lists them. An attempt waits under "Press any key to
+begin" and starts on any key or button, one that is not the car's too; ``--attempt-start
+countdown`` or ``now`` takes that step out, for an experiment. A moment after an attempt ends
+the next one starts: by default the next
 scenario after a pass and the same again after a fail, once through the pack. ``--passes``,
 ``--attempts``, ``--on-fail``, ``--rounds`` (or ``--loop``), ``--shuffle`` and ``--seed`` set
 that program (:mod:`soccar_gym.scenarios.program`), ``--resume`` goes on with the pack's run
@@ -790,6 +792,10 @@ class PlayWindow:
         if goes_on and not self._playing:
             self._next_attempt()
             return
+        if self._begins(event):
+            # Any key starts an attempt that waits, and what is held then counts at once.
+            self._env.begin()
+            self._let_go = True
         step, demo = None, False
         if event.type == pygame.KEYDOWN and event.key not in self._bindings.keys:
             step, demo = TRAINING_KEYS.get(event.key), event.key == DEMO_KEY
@@ -806,6 +812,19 @@ class PlayWindow:
             self._progress.keep_run(self._run)
             self._progress.save()
         self._next_attempt()
+
+    def _begins(self, event: pygame.event.Event) -> bool:
+        """Whether ``event`` is a press that starts the player's attempt: any key or button,
+        but training's own, which do their own thing."""
+        if not self._playing or self._demo:
+            return False
+        if event.type == pygame.KEYDOWN:
+            return event.key in self._bindings.keys or (
+                event.key not in TRAINING_KEYS and event.key != DEMO_KEY)
+        if event.type == pygame.CONTROLLERBUTTONDOWN:
+            return event.button in self._bindings.pad or (
+                event.button not in TRAINING_BUTTONS and event.button != DEMO_BUTTON)
+        return event.type == pygame.MOUSEBUTTONDOWN
 
     def _demo_scenario(self) -> Any:
         """The scenario the run is at, if it has a demonstration; else None."""

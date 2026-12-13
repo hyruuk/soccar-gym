@@ -144,7 +144,7 @@ INPUT_NAMES: Mapping[str, str] = MappingProxyType({
     "pitch": "the stick", "forward": "the stick forward", "jump": "the jump button",
     "boost": "the boost button",
     "powerslide": "the powerslide button", "ball_cam": "the ball cam button",
-    "air_roll_left": "air roll left", "air_roll_right": "air roll right"})
+    "air_roll_left": "air roll left", "air_roll_right": "air roll right", "any": "any key"})
 _NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
 _INPUT = re.compile(r"\{(\w*)\}")
 _ZERO: Vector = (0.0, 0.0, 0.0)

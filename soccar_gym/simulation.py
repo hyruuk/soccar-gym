@@ -161,6 +161,13 @@ class MatchSimulation:
         speed, which would stop for it. The match is the same with and without."""
         self._arena.warm_ball_prediction()
 
+    def begin_attempt(self) -> None:
+        """Start an attempt that waits for the player's first input
+        (:meth:`~soccar_gym.scenarios.rules.ScenarioRules.begin`); nothing in a match."""
+        begin = getattr(self._match, "begin", None)
+        if begin is not None:
+            begin()
+
     def close(self) -> None:
         """End the match's hosted bots' programs. A match without any has nothing to close."""
         self._match_bots.close()

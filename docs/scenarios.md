@@ -18,8 +18,11 @@ soccar-play --scenario my-pack.toml       # a pack of your own, by its file
 soccar-scenarios fetch                    # 295 more packs, the community's: see below
 ```
 
-Or Training in the start menu. An attempt starts on the first input after everything was let
-go of. A moment after it ends the next one starts: the next scenario after a pass, the same
+Or Training in the start menu. An attempt waits under "Press any key to begin" and starts on
+any key or button, one of the car's or not (what was still held from the attempt before
+starts nothing). `--attempt-start countdown` or `--attempt-start now` takes that step out of
+every scenario, for an experiment: the attempt then starts by itself. A moment after it ends
+the next one starts: the next scenario after a pass, the same
 one again after a fail. R starts the attempt over, N and P step to the next and the previous
 scenario, Enter goes on at once (a controller: the D-pad's down, right and left, and A; with
 a controller plugged in, the line at the bottom names its buttons).
@@ -67,8 +70,13 @@ print(info["scenario"], info["scenario_outcome"], info["scenario_reason"])
   seed. The same arguments, seed, options and actions give the same attempt, in another
   process too.
 - `attempt_start`: `"input"` (the default: everything holds still until the first action that
-  is not neutral), `"countdown"` (after `attempt_countdown` seconds) or `"now"`;
-  `reset(options={"attempt_start": "now"})` sets it for one episode.
+  is not neutral, under "Press any key to begin" in the frames), `"countdown"` (after
+  `attempt_countdown` seconds) or `"now"`; `reset(options={"attempt_start": "now"})` sets it
+  for one episode. `env.begin()` starts an attempt that waits without an action: the play
+  window calls it for a key that is not one of the car's. It is no action, so an attempt
+  started that way replays from the step its samples show as its first live one.
+- Ball cam looks at the ball and at nothing else, as in Rocket League. A scenario without a
+  ball is seen on car cam, its rings too.
 - Examples to learn from: `reset(options={"demonstrate": True})` has the scenario's example
   drive the player's car for that attempt, whatever actions `step` is then given; the
   controls it gave are in `sample()` (`blue1_returned_*`). Or drive it yourself:
@@ -264,7 +272,7 @@ A scenario's `demo` names the driver that shows how it is done, with the driver'
 | `speed_flip` | a speed flip, then at the ball or the next gate | `degrees`: the dodge's angle |
 | `aerial_shot` | meets a ball in the air and knocks it at the goal: drives up, takes off once a short enough flight gets it behind the ball, and flies there at the soonest moment its boost allows, worked out again every step | `max_flight`: the longest flight it takes off for, s; `jumps`: 1 or 2; `behind`: how far behind the ball it aims, uu; `aim_height`: how high in the goal it sends the ball; `effort`, `ground_speed`, `wait` |
 | `beast` | Beast, the built-in bot, plays the scenario as it plays a match | |
-| `straight` | holds the throttle, the nose where it is | `throttle`: 1 forward, -1 backward; `boost` |
+| `straight` | holds the throttle, the nose where it is | `throttle`: 1 forward, -1 backward; `boost`; `and_back`: true holds it the other way once a gate is passed |
 | `drift_turn` | turns round to the next gate, the powerslide held until the nose is nearly on it | `slide_past`: the angle off the gate, degrees, under which it lets the powerslide go; `slide`: false turns without it |
 | `hop` | drives at the next gate and jumps into it | `within`: from how far, uu; `jumps`: 1 or 2 |
 | `front_flip` | drives off, jumps, and jumps again with the stick forward | `stick`: false leaves it alone, a double jump |
@@ -285,22 +293,27 @@ it and when; a press stays up for 0.4 s after it is let go.
 
 - The tutorial, two packs of lessons that Training lists first, on a screen of their own.
   Each lesson says what it is about before it starts, asks for the one thing it teaches, and
-  has an example.
+  has an example. Their words keep to ASD-STE100 (Simplified Technical English): sentences
+  of 20 words at most for what to do and 25 for what is so, one instruction a sentence, the
+  active voice, simple tenses, no verb in -ing, one word for one thing. A test counts what
+  can be counted of that; the words were not checked one by one against the standard's
+  dictionary. "Press", "drift", "flip", "score" and the like are used as the game's own
+  terms.
 
   `tutorial-controls` (Controls), with what each lesson passes on:
 
   | lesson | passes on |
   |---|---|
   | `drive`, `steer` | the rings, without boost |
-  | `reverse` | `reverse then gates`: the ring behind the car, reached backward |
+  | `reverse` | `reverse then gates`: through the ring ahead, then back through it in reverse; a car that turns round and comes back nose first fails |
   | `boost` | `supersonic` |
-  | `drift` | `drift then gates`: the ring behind the car, after a slide with the powerslide held |
+  | `drift` | `drift then gates`: a hairpin between two rings, both in view from the start, with a slide in it |
   | `jump`, `double-jump` | a ring over the floor, at the height of one jump, then of two |
   | `flip` | `dodge then landed` |
   | `air-control` | `landed`, from a fall upside down: there is time to land on the wheels, not to land on the roof and jump off it |
   | `ball-cam` | `touch`, of a ball behind the car, from car cam |
 
-  `tutorial-rules` (The rules of the game), one phase for each rule: `score` (a goal),
+  `tutorial-rules` (Rules), one phase for each rule: `score` (a goal),
   `defend` (a shot to keep out), `kickoff` (first to the ball, against the chaser, with a
   kickoff's boost), `walls` (`wall_touch`: the walls are driven on), `boost-pads`
   (`full_boost` from an empty tank: small pads give 12, big ones 100), `demolition`

@@ -486,6 +486,16 @@ class SoccarEnv(gymnasium.Env):
             raise ValueError("call reset before render")
         return self._view.frame()
 
+    def begin(self) -> None:
+        """Start an attempt that waits for the player's first input (``attempt_start="input"``)
+        without one: the next step is its first. The play window calls it when the player
+        presses a key that is not one of the car's controls, so that any key starts an
+        attempt. It is no action: an attempt started this way is replayed from the step it
+        became live at, which its samples show (``phase``). It changes nothing in a match, nor
+        in an attempt that counts down, is live or is over."""
+        if self._pack is not None and self._simulation is not None:
+            self._simulation.begin_attempt()
+
     def name_inputs(self, names: Mapping[str, str]) -> None:
         """Say what holds each input for the player who watches the frames, ``{"boost": "X",
         "steer": "the left stick"}``: a scenario's text that names an input in braces,

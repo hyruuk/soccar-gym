@@ -351,13 +351,18 @@ class DriveAtBall(Script):
 
 class Straight(Script):
     """Holds the throttle at ``throttle``, backward below zero, and the boost if ``boost``,
-    and leaves the stick alone: a car that drives off as it stands."""
+    and leaves the stick alone: a car that drives off as it stands. With ``and_back`` it
+    holds the throttle the other way once it has passed a gate, without boost: through the
+    ring, a stop, and back through it."""
 
-    def __init__(self, throttle: float = 1.0, boost: bool = False) -> None:
+    def __init__(self, throttle: float = 1.0, boost: bool = False,
+                 and_back: bool = False) -> None:
         super().__init__()
-        self._throttle, self._boost = throttle, boost
+        self._throttle, self._boost, self._and_back = throttle, boost, and_back
 
     def at(self, step, snapshot):
+        if self._and_back and snapshot.scenario.gates_passed:
+            return Controls(throttle=-self._throttle)
         return Controls(throttle=self._throttle, boost=self._boost)
 
 

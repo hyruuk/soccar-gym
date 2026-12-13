@@ -2,6 +2,8 @@
 doing nothing does not, nor does the plain way round the mechanic it is there to teach."""
 
 import dataclasses
+import math
+import re
 
 import pytest
 from scripted import (Aerial, Carry, DriftTurn, DriveAtBall, FrontFlip, HalfFlip, Hop,
@@ -180,7 +182,7 @@ def test_the_tutorial_is_two_sequences_of_lessons_played_before_every_other_pack
     assert TUTORIAL == ("tutorial-controls", "tutorial-rules")
     assert TEACHING_ORDER[:2] == TUTORIAL and list(pack_files())[:3] == [*TUTORIAL, "basics"]
     controls, rules = (load_pack(BUILT_IN_FOLDER / f"{name}.toml") for name in TUTORIAL)
-    assert (controls.title, rules.title) == ("Controls", "The rules of the game")
+    assert (controls.title, rules.title) == ("Controls", "Rules")
     assert [scenario.name for scenario in controls.scenarios] == [
         "drive", "steer", "reverse", "boost", "drift", "jump", "double-jump", "flip",
         "air-control", "ball-cam"]
@@ -199,8 +201,42 @@ def test_the_tutorial_is_two_sequences_of_lessons_played_before_every_other_pack
         assert "{" not in worded(scenario.explanation) + worded(scenario.instructions)
         assert len(worded(scenario.instructions, {
             name: "the right mouse button" for name in INPUT_NAMES})) <= 80, scenario.name
+    # The two lessons whose ring was behind the car show it from the start: on car cam, which
+    # is what a scenario without a ball is seen on, a ring behind the car is out of view.
+    for name in ("reverse", "drift"):
+        lesson = next(scenario for scenario in controls.scenarios if scenario.name == name)
+        car = lesson.cars[PLAYER]
+        for gate in lesson.gates:
+            ahead = gate.position[1] - car.position[1]
+            aside = abs(gate.position[0] - car.position[0])
+            assert ahead > 0 and math.degrees(math.atan2(aside, ahead)) < 40, name
     # No lesson before the boost's has any boost to hold.
     assert [scenario.boost for scenario in controls.scenarios[:3]] == [0.0, 0.0, 0.0]
+
+
+#: Verbs in "-ing" that are a thing's name, not a verb's form.
+_NAMES_IN_ING = {"ring", "ceiling"}
+
+
+def test_the_tutorials_words_keep_to_the_writing_rules_of_simplified_technical_english():
+    """What can be counted of ASD-STE100's writing rules: a sentence that says what to do has
+    20 words at most and one that describes 25, a paragraph 6 sentences, no contraction, no
+    verb in -ing, nothing in brackets, no semicolon."""
+    for name in TUTORIAL:
+        pack = load_pack(BUILT_IN_FOLDER / f"{name}.toml")
+        texts = [pack.description]
+        for scenario in pack.scenarios:
+            words = worded(scenario.instructions)
+            assert len(words.split()) <= 20, (scenario.name, words)
+            texts += [words, *worded(scenario.explanation).splitlines()]
+        for paragraph in texts:
+            sentences = [part for part in re.split(r"(?<=[.!?])\s+", paragraph) if part]
+            assert len(sentences) <= 6, paragraph
+            for sentence in sentences:
+                assert len(sentence.split()) <= 25, sentence
+            assert not re.search(r"[;()']", paragraph), paragraph
+            in_ing = {word.lower() for word in re.findall(r"[A-Za-z]+ings?\b", paragraph)}
+            assert in_ing <= _NAMES_IN_ING | {"rings"}, (paragraph, in_ing)
 
 
 def test_the_aerial_shots_pack_asks_for_a_goal_off_a_touch_in_the_air():

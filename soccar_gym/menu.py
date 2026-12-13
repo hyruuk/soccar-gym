@@ -591,8 +591,7 @@ def tutorial_screen(menu: Menu, packs: Sequence[Pack]) -> Screen:
         return [*(_pack_row(menu, pack) for pack in packs), Row("Back", accept=menu.pop)]
 
     return Screen("TUTORIAL", rows,
-                  subtitle=lambda: "Start here: each lesson says what to do, and shows it "
-                                   "if you ask")
+                  subtitle=lambda: "Start here. Each lesson tells you what to do and can show an example.")
 
 
 def training_screen(menu: Menu) -> Screen:

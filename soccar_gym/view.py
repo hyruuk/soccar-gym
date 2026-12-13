@@ -224,10 +224,12 @@ class SoccarView:
 
 
 def _looked_at(snapshot: Snapshot) -> np.ndarray | None:
-    """What ball cam looks at: the ball, or in a scenario without one, the gate to pass next."""
+    """What ball cam looks at: the ball, and nothing else. A scenario without a ball is seen
+    on car cam, its gates too: a camera that swings from each gate to the next as the car
+    passes them throws the picture about."""
     status = snapshot.scenario
     if status is not None and status.scenario.ball is None:
-        return None if status.next_gate is None else np.array(status.next_gate.position)
+        return None
     return snapshot.ball_in_play
 
 

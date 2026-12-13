@@ -87,16 +87,46 @@ def test_a_lesson_shows_its_explanation_until_it_starts_and_its_instructions_as_
     waiting = scenario_hud_for(status, match, 100.0, ON_A_CONTROLLER)
     assert (waiting.banner, waiting.caption) == ("Boost", "Hold X until the car is supersonic")
     assert waiting.text == ("Hold X with the right trigger.", "The left stick is not needed here.")
-    assert waiting.hint == ""
+    # It waits for the player, and says what starts it.
+    assert waiting.hint == "Press any button to begin"
     # Nobody said what holds what: the inputs by their own names.
-    assert scenario_hud_for(status, match, 100.0).text[0] == \
-        "Hold the boost button with the throttle."
+    generic = scenario_hud_for(status, match, 100.0)
+    assert generic.text[0] == "Hold the boost button with the throttle."
+    assert generic.hint == "Press any key to begin"
     simulation.step({PLAYER: Controls(throttle=1.0)})
     playing = simulation.snapshot()
     played = scenario_hud_for(playing.scenario, playing.match, 100.0, ON_A_CONTROLLER)
     assert (played.text, played.hint) == ((), "Hold X until the car is supersonic")
-    # A scenario that is no lesson keeps the screen clear while it is played.
+    # A scenario that is no lesson keeps the screen clear while it is played; it says what
+    # starts it too, but not while it counts down.
     assert hud_after(OPEN_GOAL, NO_CONTROLS, 30).hint == ""
+    assert hud_after(OPEN_GOAL, NO_CONTROLS, 1, start="input").hint == "Press any key to begin"
+    assert hud_after(OPEN_GOAL, NO_CONTROLS, 1, start="countdown").hint == ""
+
+
+def test_an_attempt_that_waits_can_be_begun_without_an_input():
+    simulation = attempt_simulation(LESSON, start="input")
+    simulation.step({PLAYER: NO_CONTROLS})
+    assert simulation.snapshot().scenario.waiting
+    simulation.begin_attempt()
+    simulation.step({PLAYER: NO_CONTROLS})
+    assert not simulation.snapshot().scenario.waiting
+    assert simulation.snapshot().scenario.ticks == 2
+    # A countdown is not cut short, and a match has nothing to begin.
+    counting = attempt_simulation(LESSON, start="countdown")
+    counting.begin_attempt()
+    counting.step({PLAYER: NO_CONTROLS})
+    assert counting.snapshot().scenario.waiting
+    env = SoccarEnv(scenario="tutorial-controls/drive")
+    nothing = env.action_space.sample() * 0
+    env.reset(seed=0)
+    assert env.step(nothing)[4]["phase"] == "countdown"
+    env.begin()
+    assert env.step(nothing)[4]["phase"] == "play"
+    match = SoccarEnv()
+    match.reset(seed=0)
+    match.begin()
+    assert match.step(match.action_space.sample() * 0)[4]["phase"] == "countdown"
 
 
 def test_a_scenarios_text_names_inputs_there_are():
@@ -206,13 +236,15 @@ def test_a_scene_holds_the_gates_still_to_pass_the_next_one_marked():
     assert view_of(OPEN_GOAL).contents()[0].gates == ()
 
 
-def test_a_scenario_without_a_ball_shows_none_and_ball_cam_looks_at_the_next_gate():
+def test_a_scenario_without_a_ball_shows_none_and_is_seen_on_car_cam_whatever_its_gates():
+    # The car faces +x; its gate is aside, toward orange's goal. Ball cam looks at the ball
+    # only: without one the camera looks where the car points, not at the gate.
     turned = Scenario("turned", ball=None, cars={PLAYER: CarStart((0.0, 0.0, 17.0))},
                       gates=(Gate((0.0, 2000.0, 300.0), 200.0),), passes=("gates",))
     scene, _ = view_of(turned, 120).contents()
     assert scene.ball_position is None
-    toward_gate = np.array([0.0, 2000.0, 300.0]) - scene.camera.position
-    assert scene.camera.forward @ toward_gate / np.linalg.norm(toward_gate) > 0.95
+    assert scene.camera.forward[0] > 0.95 and abs(scene.camera.forward[1]) < 0.05
+    assert len(scene.gates) == 1                                # it is drawn all the same
     assert view_of(OPEN_GOAL).contents()[0].ball_position == (0.0, 4000.0, 93.15)
 
 
