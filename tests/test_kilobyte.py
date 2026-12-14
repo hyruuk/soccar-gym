@@ -493,33 +493,41 @@ def _staircase_match(env, seed, steps):
     return played, digests
 
 
-@needs_weights
-def test_a_staircase_changes_kilobytes_skill_in_the_match_at_each_goal(monkeypatch):
-    monkeypatch.setenv(store.STORE_VARIABLE, str(REAL_STORE))
-
-    def played(start_level):
-        # Blue's other car is Kilobyte at its full strength, so both teams score.
-        env = SoccarEnv(match_seconds=120, team_size=2, bots={"blue2": "kilobyte"},
-                        staircase=True)
-        assert env.sample_fields[-1] == "staircase_level" and env.staircase_level == 1
-        env.staircase_level = start_level
-        return env, *_staircase_match(env, 3, 5500)
-
-    env, steps, digests = played(14)
-    level, goals = 14, []
+def _check_the_level_follows_each_goal(steps, level):
+    """Check each step's level and orange1's bot against the goals so far; return the goals
+    and the level they lead to. Which team scores is Kilobyte's play, and differs between
+    computers: the rule is what holds on all of them."""
+    goals = []
     for goal, logged, orange1 in steps:
         if goal:
             goals.append(goal)
             level = staircase_level_after(level, goal == "blue")
         assert logged == level and orange1 == f"kilobyte?skill={level}"
-    assert goals == ["blue", "orange", "blue", "orange"] and level == 14
+    return goals, level
+
+
+@needs_weights
+def test_a_staircase_changes_kilobytes_skill_in_the_match_at_each_goal(monkeypatch):
+    monkeypatch.setenv(store.STORE_VARIABLE, str(REAL_STORE))
+
+    def played(start_level):
+        # Blue's other car is Kilobyte at its full strength: a match with goals.
+        env = SoccarEnv(match_seconds=30, team_size=2, bots={"blue2": "kilobyte"},
+                        staircase=True)
+        assert env.sample_fields[-1] == "staircase_level" and env.staircase_level == 1
+        env.staircase_level = start_level
+        return env, *_staircase_match(env, 3, 30000)
+
+    env, steps, digests = played(14)
+    goals, level = _check_the_level_follows_each_goal(steps, 14)
+    assert goals, "a match that is level at its time goes on until a goal"
     assert env.provenance()["bots"]["blue2"] == "kilobyte?skill=22", "a named bot keeps its own"
     assert env.provenance()["staircase"] == {"levels": [1, 22], "start_level": 14,
                                              "level": level}
     assert (env.staircase_start_level, env.staircase_level) == (14, level)
     # The same match again, from its seed, its actions and the level it began at.
     assert played(14)[2] == digests
-    # The level is kept by the next reset, where a match begins at it.
+    # A level that is set is Kilobyte's at once, and the next reset begins a match at it.
     env.staircase_level = 9
     assert env.provenance()["bots"]["orange1"] == "kilobyte?skill=9", "set in the match too"
     env.reset(seed=4)
@@ -529,9 +537,11 @@ def test_a_staircase_changes_kilobytes_skill_in_the_match_at_each_goal(monkeypat
 
 
 @needs_weights
-def test_a_staircase_stays_on_its_first_step_when_the_player_concedes_there(monkeypatch):
+def test_a_staircase_takes_one_step_at_the_goal_that_ends_a_level_match(monkeypatch):
     monkeypatch.setenv(store.STORE_VARIABLE, str(REAL_STORE))
     env = SoccarEnv(match_seconds=2, staircase=True)
-    steps, _ = _staircase_match(env, 0, 4000)
-    assert [goal for goal, _, _ in steps if goal] == ["orange"]
-    assert {level for _, level, _ in steps} == {1}
+    env.staircase_level = 5
+    steps, _ = _staircase_match(env, 0, 40000)
+    goals, level = _check_the_level_follows_each_goal(steps, 5)
+    assert len(goals) == 1 and level in (4, 6), "overtime ends at its first goal"
+    assert (env.staircase_start_level, env.staircase_level) == (5, level)
