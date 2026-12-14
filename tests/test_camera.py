@@ -145,6 +145,37 @@ def test_only_the_floor_stops_the_camera_swinging_under_the_car():
     assert math.degrees(math.asin(camera.forward[2])) == pytest.approx(90 + SETTINGS.angle, abs=0.1)
 
 
+def _most_turned_in_a_flip(way, with_up=True, flip_seconds=0.65):
+    """The most degrees car cam's rig turns from its heading while a car in the air goes once
+    round nose over tail: ``way`` 1 for a front flip, -1 for a backflip."""
+    rig, most = start_rig(CAR, FACING_Y, UP, ball_cam=False), 0.0
+    steps = round(flip_seconds / STEP)
+    for step in range(1, steps + 1):
+        angle = way * 2 * math.pi * step / steps
+        forward = np.array([0.0, math.cos(angle), -math.sin(angle)])
+        up = np.array([0.0, math.sin(angle), math.cos(angle)])
+        rig = advance_rig(rig, CAR, forward, False, None, False, STEP, SETTINGS,
+                          up if with_up else None)
+        most = max(most, math.degrees(math.acos(min(1.0, float(np.array(rig.forward) @ FACING_Y)))))
+    return most
+
+
+@pytest.mark.parametrize("way", [1, -1])
+def test_a_flip_nose_over_tail_does_not_take_car_cam_round(way):
+    assert _most_turned_in_a_flip(way) < 1.0
+    # What the nose's heading alone would do: on its back the car points where it came from.
+    assert _most_turned_in_a_flip(way, with_up=False) > 90.0
+
+
+def test_car_cam_follows_the_nose_of_a_car_that_rolled_onto_its_back_in_the_air():
+    rig = start_rig(CAR, FACING_Y, UP, ball_cam=False)
+    for step in range(1, 61):                  # A turn of 135 degrees in a second, wheels up.
+        angle = math.radians(135) * step / 60
+        forward = np.array([math.sin(angle), math.cos(angle), 0.0])
+        rig = advance_rig(rig, CAR, forward, False, None, False, STEP, SETTINGS, -UP)
+    assert np.array(rig.forward) @ forward > math.cos(math.radians(15))
+
+
 def test_the_camera_never_rolls_and_never_turns_the_arena_upside_down():
     random = np.random.default_rng(0)
     for _ in range(300):

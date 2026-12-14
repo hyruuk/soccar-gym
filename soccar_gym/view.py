@@ -170,7 +170,7 @@ class SoccarView:
             car = snapshot.car(self.car)
             self._rig = advance_rig(self._rig, car.position, car.forward, car.is_on_ground,
                                     _looked_at(snapshot), self._ball_cam, seconds,
-                                    self._camera_settings)
+                                    self._camera_settings, car.up)
             self._demolitions = tuple(
                 dataclasses.replace(demolition, seconds=demolition.seconds + seconds)
                 for demolition in self._demolitions

@@ -3,7 +3,7 @@
 The camera hangs behind the car and above it, on a rig that follows the car's heading. It
 never rolls: the arena stays upright on the screen, and a car on a wall is seen on its side. Up
 a wall, car cam swings around the car to stay behind it as its nose rises; in the air, it eases
-back to level. Ball cam turns the rig to face the ball instead of the car's heading, and swings
+back to level, and a car that flips nose over tail does not take it round. Ball cam turns the rig to face the ball instead of the car's heading, and swings
 around the car to look up or down at it. Only the floor stops a swing: the camera stays above
 it and tilts instead. It does pass behind a wall or above the ceiling, which the renderer then
 draws see-through. The rig moves only in
@@ -122,12 +122,15 @@ def start_rig(car_position: np.ndarray, car_forward: np.ndarray, car_up: np.ndar
 
 def advance_rig(rig: CameraRig, car_position: np.ndarray, car_forward: np.ndarray,
                 car_on_ground: bool, ball_position: np.ndarray | None, ball_cam: bool,
-                seconds: float, settings: CameraSettings) -> CameraRig:
+                seconds: float, settings: CameraSettings,
+                car_up: np.ndarray | None = None) -> CameraRig:
     """The rig ``seconds`` later, following the car and, on ball cam, turning to the ball.
 
     :param car_on_ground: whether the car stands on its wheels, on the floor, a wall or the
         ceiling.
     :param ball_position: the ball, or None while it is out of play.
+    :param car_up: the car's up; None for a car that is upright. A car that is upside down in
+        the air keeps the rig heading the way it was: see the comment in the body.
     """
     forward = np.array(rig.forward)
     # A nose that points nearly straight up or down has no steady heading: the steeper it
@@ -136,6 +139,14 @@ def advance_rig(rig: CameraRig, car_position: np.ndarray, car_forward: np.ndarra
     heading = _level(car_forward)
     if heading is None:
         heading = forward
+    elif (not car_on_ground and car_up is not None and car_up[2] < 0.0
+          and float(heading @ forward) < 0.0):
+        # Half-way through a front flip or a backflip the car is on its back, its nose
+        # pointing where it came from. The rig does not swing round and back with it: of the
+        # nose's heading and its opposite, an upside-down car in the air has the one nearer
+        # the rig's own, which a car that rolled onto its back keeps and one that flipped
+        # gets back as it comes round.
+        heading = -heading
     step = seconds * settings.transition_speed / TRANSITION_SECONDS
     amount = rig.ball_cam + step if ball_cam else rig.ball_cam - step
     amount = 1.0 if amount > 1.0 - 1e-9 else 0.0 if amount < 1e-9 else amount  # no rounding residue
