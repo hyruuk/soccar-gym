@@ -450,6 +450,15 @@ class KilobyteDriver:
         self._touches: dict[Car, tuple[int, float]] = {}
         self._touch_baseline = -1.0
 
+    def set_skill(self, skill: int) -> None:
+        """Play at ``skill``, one of :data:`SKILLS`, from the next decision on. The driver is
+        the same one: its draws and its timing go on.
+
+        :raises ValueError: the skill is none.
+        """
+        self._settings = skill_settings(skill, min(self._team_size, 3))
+        self._skill = skill
+
     def controls(self, view: BotView) -> Controls:
         match = view.match
         if match.phase is Phase.GOAL:

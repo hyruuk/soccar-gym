@@ -182,6 +182,19 @@ class MatchSimulation:
         self.bots[car] = name
         self._drivers[car] = driver
 
+    def set_kilobyte_skill(self, car: Car, bot: BotDescription) -> None:
+        """Have the Kilobyte that drives ``car`` play as ``bot``, Kilobyte at another skill,
+        from the next step on. Its driver stays at the wheel: its draws and its timing go on.
+
+        :raises ValueError: no Kilobyte run inside the match drives ``car``.
+        """
+        from .bots.policies.kilobyte import KilobyteDriver
+        driver = self._drivers.get(car)
+        if not isinstance(driver, KilobyteDriver):
+            raise ValueError(f"{car.name}: no Kilobyte run inside the match drives it")
+        driver.set_skill(int(bot.options["skill"]))
+        self.bot_descriptions[car], self.bots[car] = bot, bot.spec
+
     def step(self, client_controls: Mapping[Car, Controls]) -> None:
         """Play one step: its ticks, each car obeying its controls whenever the match lets it.
 

@@ -20,7 +20,7 @@ from soccar_gym.bots.policies.sampling import Sampling, action_probabilities, dr
 from soccar_gym.bots.recorded import RecordedDriver
 from soccar_gym.bots.registry import default_spec, resolve
 from soccar_gym.controls import NO_CONTROLS, Controls
-from soccar_gym.env import SoccarEnv
+from soccar_gym.env import STAIRCASE_LEVELS, SoccarEnv, staircase_level_after
 from soccar_gym.lan.match_log import snapshot_digest
 from soccar_gym.match import Car, CarBody, Phase, Team
 from soccar_gym.simulation import TICKS_PER_SECOND, MatchSimulation, pad_spots
@@ -460,3 +460,78 @@ def test_kilobyte_decides_as_the_program_of_rlbots_pack_did_in_a_recorded_match(
     assert follower.applied > (250 if skill == 22 else 30)
     assert follower.among == follower.applied and follower.off_beat == 0
     assert follower.script_off == 0 and (follower.scripted > 300) == (skill == 3)
+
+
+def test_a_staircase_goes_a_step_up_on_a_goal_for_and_a_step_down_on_a_goal_against():
+    assert STAIRCASE_LEVELS == kb.SKILLS == (1, 22)
+    assert [staircase_level_after(level, True) for level in (1, 7, 21, 22)] == [2, 8, 22, 22]
+    assert [staircase_level_after(level, False) for level in (1, 2, 7, 22)] == [1, 1, 6, 21]
+    with pytest.raises(ValueError, match="staircase: for matches on this computer"):
+        SoccarEnv(staircase=True, scenario="basics")
+    with pytest.raises(ValueError, match="staircase 'kilobyte': True or False"):
+        SoccarEnv(staircase="kilobyte")
+    plain = SoccarEnv()
+    assert plain.staircase_level is None and "staircase_level" not in plain.sample_fields
+    with pytest.raises(ValueError, match="in an env made with staircase=True"):
+        plain.staircase_level = 3
+
+
+def _staircase_match(env, seed, steps):
+    """``steps`` steps of a match the player gives nothing in: each step's goal, level and
+    the skill orange1's bot plays at, and the digest of each snapshot."""
+    env.reset(seed=seed)
+    played, digests = [], []
+    for _ in range(steps):
+        _, _, terminated, _, info = env.step(np.zeros(env.action_space.shape, np.int8))
+        sample = env.sample()
+        assert sample["staircase_level"] == info["staircase_level"] == env.staircase_level
+        played.append((sample["goal"], sample["staircase_level"],
+                       env.provenance()["bots"]["orange1"]))
+        digests.append(snapshot_digest(env.snapshot))
+        if terminated:
+            break
+    return played, digests
+
+
+@needs_weights
+def test_a_staircase_changes_kilobytes_skill_in_the_match_at_each_goal(monkeypatch):
+    monkeypatch.setenv(store.STORE_VARIABLE, str(REAL_STORE))
+
+    def played(start_level):
+        # Blue's other car is Kilobyte at its full strength, so both teams score.
+        env = SoccarEnv(match_seconds=120, team_size=2, bots={"blue2": "kilobyte"},
+                        staircase=True)
+        assert env.sample_fields[-1] == "staircase_level" and env.staircase_level == 1
+        env.staircase_level = start_level
+        return env, *_staircase_match(env, 3, 5500)
+
+    env, steps, digests = played(14)
+    level, goals = 14, []
+    for goal, logged, orange1 in steps:
+        if goal:
+            goals.append(goal)
+            level = staircase_level_after(level, goal == "blue")
+        assert logged == level and orange1 == f"kilobyte?skill={level}"
+    assert goals == ["blue", "orange", "blue", "orange"] and level == 14
+    assert env.provenance()["bots"]["blue2"] == "kilobyte?skill=22", "a named bot keeps its own"
+    assert env.provenance()["staircase"] == {"levels": [1, 22], "start_level": 14,
+                                             "level": level}
+    assert (env.staircase_start_level, env.staircase_level) == (14, level)
+    # The same match again, from its seed, its actions and the level it began at.
+    assert played(14)[2] == digests
+    # The level is kept by the next reset, where a match begins at it.
+    env.staircase_level = 9
+    assert env.provenance()["bots"]["orange1"] == "kilobyte?skill=9", "set in the match too"
+    env.reset(seed=4)
+    assert (env.staircase_start_level, env.staircase_level) == (9, 9)
+    with pytest.raises(ValueError, match="a whole number from 1 to 22"):
+        env.staircase_level = 23
+
+
+@needs_weights
+def test_a_staircase_stays_on_its_first_step_when_the_player_concedes_there(monkeypatch):
+    monkeypatch.setenv(store.STORE_VARIABLE, str(REAL_STORE))
+    env = SoccarEnv(match_seconds=2, staircase=True)
+    steps, _ = _staircase_match(env, 0, 4000)
+    assert [goal for goal, _, _ in steps if goal] == ["orange"]
+    assert {level for _, level, _ in steps} == {1}

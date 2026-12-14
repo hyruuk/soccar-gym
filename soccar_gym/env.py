@@ -17,6 +17,7 @@ import numpy as np
 from .arena_geometry import HOMEMADE_ARENA_FOLDER, MANIFEST_FILE_NAME, read_manifest
 from .boost_pads import BOOST_PADS
 from .bots import BOT_FAILURE_POLICIES, DEFAULT_BOT
+from .bots.policies.kilobyte import SKILLS as KILOBYTE_SKILLS
 from .bots.registry import BotDescription, resolve
 from .bots.recorded import RecordedDriver
 from .camera import CameraSettings
@@ -68,6 +69,11 @@ LAN_SAMPLE_FIELDS = ("client", "room", "server_frame", "input_delay")
 #: whether the scenario's example drives the car in this attempt.
 SCENARIO_SAMPLE_FIELDS = ("scenario", "scenario_outcome", "scenario_reason", "scenario_seconds",
                           "scenario_gates", "scenario_events", "scenario_example")
+#: The steps of an env's staircase, the lowest and the highest: Kilobyte's skills.
+STAIRCASE_LEVELS = KILOBYTE_SKILLS
+#: What :meth:`SoccarEnv.sample` adds in an env with a staircase: the skill Kilobyte plays
+#: at after the step.
+STAIRCASE_SAMPLE_FIELDS = ("staircase_level",)
 #: How an env starts an attempt: as the attempt's rules do, or ``"pages"``.
 ENV_ATTEMPT_STARTS = ATTEMPT_STARTS + ("pages",)
 #: When an env plays a scenario's example by itself: ``"never"``, or ``"first"``.
@@ -94,6 +100,12 @@ def sample_fields(team_size: int) -> tuple[str, ...]:
     team: the match's and the ball's, then each car's, after its name (``blue1_x``)."""
     return (*_MATCH_SAMPLE_FIELDS, *(f"{car.name}_{name}" for car in match_cars(team_size)
                                      for name in _CAR_SAMPLE_FIELDS))
+
+
+def staircase_level_after(level: int, scored: bool) -> int:
+    """The level after a goal at ``level``: a step up when the player's team ``scored`` it, a
+    step down when the other team did, and no further than :data:`STAIRCASE_LEVELS`."""
+    return min(max(level + (1 if scored else -1), STAIRCASE_LEVELS[0]), STAIRCASE_LEVELS[1])
 
 
 def _bots(chosen: Mapping[str, str] | None, team_size: int) -> dict[Car, BotDescription]:
@@ -270,6 +282,12 @@ class SoccarEnv(gymnasium.Env):
         opens on the last page.
     :param input_names: what holds each input for the player who reads the frames,
         ``{"jump": "A", "boost": "X"}`` (:meth:`name_inputs`).
+    :param staircase: whether the bots follow the score: every car that ``bots`` does not
+        name is driven by Kilobyte at one skill, 1 at first, one more after each goal blue
+        scores and one less after each goal orange scores, from 1 to 22. The skill changes
+        in the match, at the goal, and the kickoff that follows is played at the new one.
+        The level is the env's own, kept from one ``reset`` to the next
+        (:attr:`staircase_level`).
     :param show_outcome: whether the frames say how an attempt or a match ended: PASSED or
         FAILED and why, or who wins. False for a program that says it in its own way: the
         last frames are then those of play.
@@ -295,7 +313,7 @@ class SoccarEnv(gymnasium.Env):
                  attempt_start: str = "input", attempt_countdown: float = 3.0,
                  examples: str = "never",
                  input_names: Mapping[str, str] | None = None,
-                 show_outcome: bool = True) -> None:
+                 show_outcome: bool = True, staircase: bool = False) -> None:
         if bot_wait_seconds is not None and (
                 isinstance(bot_wait_seconds, bool)
                 or not isinstance(bot_wait_seconds, (int, float)) or bot_wait_seconds < 0):
@@ -330,6 +348,20 @@ class SoccarEnv(gymnasium.Env):
                              "(soccar-server --bot CAR=BOT), and a client names none")
         self._chosen_bots = {car: bot for car, bot in self._bots.items()
                              if car.name in (bots or {})}
+        if not isinstance(staircase, bool):
+            raise ValueError(f"staircase {staircase!r}: True or False")
+        if staircase and (setup is not None or scenario is not None):
+            raise ValueError("staircase: for matches on this computer, not a LAN match or "
+                             "scenarios")
+        # Kilobyte at each skill, the skill it plays at, and the one the match began at.
+        self._staircase_bots: dict[int, BotDescription] = {}
+        self._staircase_level = self._staircase_start_level = STAIRCASE_LEVELS[0]
+        self._match_plays_staircase = False
+        if staircase:
+            self._staircase_bots = {
+                level: resolve(f"kilobyte?skill={level}")
+                for level in range(STAIRCASE_LEVELS[0], STAIRCASE_LEVELS[1] + 1)}
+            self._bots = self._bots_at(self._staircase_level)
         self._scenario_bots: dict[str, dict[Car, BotDescription]] = {}
         self._pack: Pack | None = None
         self._only_scenario: int | None = None
@@ -368,6 +400,7 @@ class SoccarEnv(gymnasium.Env):
         #: the fields :meth:`sample` returns (:func:`sample_fields`, and in a LAN match
         #: :data:`LAN_SAMPLE_FIELDS`)
         self.sample_fields = (sample_fields(team_size)
+                              + (STAIRCASE_SAMPLE_FIELDS if staircase else ())
                               + (() if setup is None else LAN_SAMPLE_FIELDS)
                               + (() if self._pack is None else SCENARIO_SAMPLE_FIELDS))
         self._ticks_per_step = ticks_per_step
@@ -465,6 +498,9 @@ class SoccarEnv(gymnasium.Env):
             from .simulation import MatchSimulation
             if self._simulation is not None:
                 self._simulation.close()
+            self._staircase_start_level = self._staircase_level
+            # A match replayed from the controls its bots returned has no Kilobyte to change.
+            self._match_plays_staircase = bool(self._staircase_bots) and recorded is None
             self._simulation = MatchSimulation(self._team_size, self._match_ticks,
                                                self._ticks_per_step, (PLAYER,), self.np_random,
                                                self._car_bodies, self._bots if recorded is None
@@ -564,6 +600,9 @@ class SoccarEnv(gymnasium.Env):
         else:
             reward = (score[Team.BLUE] - score_before[Team.BLUE]
                       - (score[Team.ORANGE] - score_before[Team.ORANGE]))
+        if self._staircase_bots and self._snapshot.goal is not None:
+            self._set_staircase_level(staircase_level_after(
+                self._staircase_level, self._snapshot.goal is Team.BLUE))
         return self._observation(), float(reward), self._simulation.has_ended, False, self._info()
 
     def render(self) -> np.ndarray | None:
@@ -625,11 +664,52 @@ class SoccarEnv(gymnasium.Env):
         if not self._is_reset:
             raise ValueError("call reset before sample")
         values = self._snapshot_values()
+        if self._staircase_bots:
+            values.append(self._staircase_level)
         if self._lan is not None:
             values += self._lan_values()
         if self._pack is not None:
             values += list(self._scenario_values().values())
         return dict(zip(self.sample_fields, values, strict=True))
+
+    @property
+    def staircase_level(self) -> int | None:
+        """In an env with a staircase, the skill Kilobyte plays at; None without one. A goal
+        changes it, and ``reset`` keeps it. Set it to carry a staircase on from an earlier
+        env: Kilobyte plays at that skill at once, and the staircase goes on from it.
+
+        :raises ValueError: set in an env without a staircase, or to no skill of Kilobyte.
+        """
+        return self._staircase_level if self._staircase_bots else None
+
+    @staircase_level.setter
+    def staircase_level(self, level: int) -> None:
+        if level not in self._staircase_bots:
+            raise ValueError(f"staircase_level {level!r}: a whole number from "
+                             f"{STAIRCASE_LEVELS[0]} to {STAIRCASE_LEVELS[1]}, in an env made "
+                             f"with staircase=True")
+        self._set_staircase_level(level)
+
+    @property
+    def staircase_start_level(self) -> int | None:
+        """In an env with a staircase, the skill the match in play began at: with its seed
+        and its actions, what the match is played again from. None without a staircase."""
+        return self._staircase_start_level if self._staircase_bots else None
+
+    def _set_staircase_level(self, level: int) -> None:
+        """Have Kilobyte play at ``level``, in the match in play too."""
+        self._staircase_level = level
+        self._bots = self._bots_at(level)
+        if self._simulation is None or not self._match_plays_staircase:
+            return
+        for car, bot in self._bots.items():
+            if car not in self._chosen_bots:
+                self._simulation.set_kilobyte_skill(car, bot)
+
+    def _bots_at(self, level: int) -> dict[Car, BotDescription]:
+        """Every car's bot in a match of the staircase at ``level``."""
+        return {car: self._chosen_bots.get(car, self._staircase_bots[level])
+                for car in self._bots}
 
     @property
     def pack(self) -> Pack | None:
@@ -803,6 +883,10 @@ class SoccarEnv(gymnasium.Env):
             "gl_renderer": self._view.gl_renderer,
             "camera": dataclasses.asdict(self._camera_settings),
             "show_outcome": self._shows_outcome,
+            "staircase": (None if not self._staircase_bots else
+                          {"levels": list(STAIRCASE_LEVELS),
+                           "start_level": self._staircase_start_level,
+                           "level": self._staircase_level}),
             "input_mode": self._input_mode.value,
             "controller": dataclasses.asdict(self._controller_settings),
         }
@@ -924,6 +1008,8 @@ class SoccarEnv(gymnasium.Env):
                     "orange_score": match.score[Team.ORANGE]}
         if self._lan is not None:
             info["seat"] = self._view.car.name
+        if self._staircase_bots:
+            info["staircase_level"] = self._staircase_level
         if self._pack is not None:
             info |= self._scenario_values()
             info["scenario_events"] = list(self._snapshot.scenario.events)
